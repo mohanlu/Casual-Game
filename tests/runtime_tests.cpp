@@ -1,4 +1,7 @@
 #include "zombie/windows.h"
+#include "zombie/player.h"
+#include "zombie/zombie.h"
+#include <type_traits>
 #include "zombie/viewport.h"
 #include <SDL3_image/SDL_image.h>
 #include <cmath>
@@ -102,6 +105,29 @@ void testPauseClock() {
     check(steps == 0, "Stale timestamps must not double count time");
     clock.advanceTo(26'666'667, update);
     check(steps == 1, "New game clock must advance normally");
+}
+
+void testActors() {
+    static_assert(std::is_abstract_v<zombie::Entity>);
+    static_assert(std::has_virtual_destructor_v<zombie::Entity>);
+    zombie::Player player;
+    zombie::Zombie enemy({740, 100});
+    zombie::Entity& playerEntity = player;
+    zombie::Entity& enemyEntity = enemy;
+    check(playerEntity.spriteId() == zombie::SpriteId::player &&
+        enemyEntity.spriteId() == zombie::SpriteId::zombie, "Derived actors select their own sprite");
+    playerEntity.setPosition({400, 300});
+    enemyEntity.setVelocity({-10, 0});
+    check(player.position().x == 400 && enemy.position().x == 740 && player.velocity().x == 0,
+        "Shared interface must preserve separate actor data");
+    check(player.ammo() == 100 && enemy.type() == zombie::ZombieType::basic,
+        "Actor specific data");
+    check(player.health() == 100 && enemy.health() == 100 && player.moveSpeed() == 180 && enemy.moveSpeed() == 45,
+        "Initial actor parameters");
+    std::unique_ptr<zombie::Entity> actor = std::make_unique<zombie::Player>();
+    check(actor->spriteId() == zombie::SpriteId::player, "Base pointer dispatch");
+    actor = std::make_unique<zombie::Zombie>();
+    check(actor->spriteId() == zombie::SpriteId::zombie, "Replace actor through virtual destructor");
 }
 
 void testInput() {
@@ -601,6 +627,7 @@ int main() {
         testClock();
         testPauseClock();
         std::cout << "Clock passed" << std::endl;
+        testActors();
         testInput();
         std::cout << "Input passed" << std::endl;
         testResources();
