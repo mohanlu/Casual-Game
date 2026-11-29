@@ -23,6 +23,8 @@ public:
 private:
     void initialize();
     void handleEvent(const SDL_Event& event);
+    void handleMenuEvent(const SDL_Event& event); // 处理菜单按钮、返回及暂停恢复操作。
+    void handleGameEvent(const SDL_Event& event); // 处理游戏快捷键及后续角色操作。
     void update(double deltaTime);
     void advanceClock(Uint64 now);
     void render();

@@ -88,7 +88,6 @@ int Windows::run() {
 }
 
 void Windows::handleEvent(const SDL_Event& event) {
-    if (flow_.state() == GameState::Playing) { input_.handleEvent(event); }
     switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running_ = false; break;
@@ -99,30 +98,45 @@ void Windows::handleEvent(const SDL_Event& event) {
     default: break;
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) { menu_->handleEvent(event); }
-    if (!running_ || !focused_) { return; }
+    if (!running_ || !focused_ || minimized_) { return; }
+    if (flow_.state() != GameState::Playing || settingsOpen_) {
+        handleMenuEvent(event);
+        return; // 消费菜单事件，阻止传入游戏分支。
+    }
+    handleGameEvent(event);
+}
+
+void Windows::handleMenuEvent(const SDL_Event& event) {
     if (settingsOpen_) {
         if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.scancode == SDL_SCANCODE_ESCAPE) {
             applyAction(MenuAction::Back);
         } else { applyAction(menu_->handleEvent(event)); }
         return;
     }
-    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && flow_.state() == GameState::Paused &&
         (event.key.scancode == SDL_SCANCODE_ESCAPE || event.key.scancode == SDL_SCANCODE_SPACE || event.key.scancode == SDL_SCANCODE_P)) {
-        if (flow_.state() == GameState::Playing) {
-            flow_.pause();
-            refreshState();
-        } else if (flow_.state() == GameState::Paused) {
-            flow_.resume();
-            refreshState();
-        }
-        return;
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && flow_.state() == GameState::Playing &&
-        (event.key.scancode == SDL_SCANCODE_V || event.key.scancode == SDL_SCANCODE_X)) {
-        finishGame(event.key.scancode == SDL_SCANCODE_V);
+        flow_.resume();
+        refreshState();
         return;
     }
     applyAction(menu_->handleEvent(event));
+}
+
+void Windows::handleGameEvent(const SDL_Event& event) {
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+        const auto key = event.key.scancode;
+        if (key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_SPACE || key == SDL_SCANCODE_P) {
+            flow_.pause();
+            refreshState();
+            return;
+        }
+        if (key == SDL_SCANCODE_V || key == SDL_SCANCODE_X) {
+            finishGame(key == SDL_SCANCODE_V);
+            return;
+        }
+    }
+    // TODO(D03/D05): 接入游戏输入记录、移动、瞄准和射击。
+    return;
 }
 
 void Windows::advanceClock(Uint64 now) {
