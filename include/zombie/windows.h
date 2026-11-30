@@ -5,6 +5,7 @@
 #include "zombie/resources.h"
 #include "zombie/graphics.h"
 #include "zombie/menu.h"
+#include "zombie/player.h"
 
 namespace zombie {
 
@@ -40,6 +41,7 @@ private:
     std::unique_ptr<Resources> resources_;
     std::unique_ptr<GameGraphics> graphics_;
     std::unique_ptr<Menu> menu_;
+    std::unique_ptr<Player> player_;
     GameFlow flow_;
     Settings settings_;
     std::filesystem::path settingsPath_;
