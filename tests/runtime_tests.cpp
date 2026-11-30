@@ -111,6 +111,21 @@ void testActors() {
     static_assert(std::is_abstract_v<zombie::Entity>);
     static_assert(std::has_virtual_destructor_v<zombie::Entity>);
     zombie::Player player;
+    check(player.position().x == 320 && player.position().y == 240 && player.angle() == 0,
+        "Player spawns at the configured center facing right");
+    const auto spawnBounds = player.collisionBounds();
+    check(spawnBounds.x == 288 && spawnBounds.y == 208 && spawnBounds.w == 64 && spawnBounds.h == 64,
+        "Collision bounds must be centered on spawn");
+    zombie::Player customized({80, 90}, {150, 220});
+    check(customized.health() == 150 && customized.maxHealth() == 150 && customized.moveSpeed() == 220 &&
+        player.health() == 100 && player.moveSpeed() == 180, "Player attributes are independently configurable");
+    customized.setPosition({100, 120});
+    customized.setAngle(90);
+    customized.setVelocity({220, 0});
+    customized.update(1);
+    const auto movedBounds = customized.collisionBounds();
+    check(movedBounds.x == 68 && movedBounds.y == 88 && movedBounds.w == 64 && movedBounds.h == 64,
+        "Bounds follow position, remain axis aligned, and movement is not implemented yet");
     zombie::Zombie enemy({740, 100});
     zombie::Entity& playerEntity = player;
     zombie::Entity& enemyEntity = enemy;

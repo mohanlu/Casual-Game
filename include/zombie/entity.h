@@ -16,11 +16,15 @@ public:
     virtual SpriteId spriteId() const = 0;
     void takeDamage(int damage);
 
-    // 获取或设置角色的世界坐标。
+    // 获取或设置角色中心的世界坐标。
     SDL_FPoint position() const { return position_; }
     void setPosition(SDL_FPoint position) { position_ = position; }
     // 获取角色的基础宽高。
     SDL_FPoint size() const { return size_; }
+    // 世界坐标中的轴对齐碰撞框，以角色中心定位；朝向变化不旋转碰撞框。
+    SDL_FRect collisionBounds() const {
+        return {position_.x - size_.x / 2, position_.y - size_.y / 2, size_.x, size_.y};
+    }
     // 获取或设置速度向量，单位为世界单位／秒。
     SDL_FPoint velocity() const { return velocity_; }
     void setVelocity(SDL_FPoint velocity) { velocity_ = velocity; }
@@ -40,8 +44,8 @@ protected:
     // 初始化出生位置和基础移动速率。
     Entity(SDL_FPoint position, float moveSpeed);
     VisualState visualState_ = VisualState::normal;
-    SDL_FPoint position_{0, 0}; // 世界坐标。
-    SDL_FPoint size_{32, 32};   // 基础尺寸，后续用于绘制及碰撞。
+    SDL_FPoint position_{0, 0}; // 中心的世界坐标。
+    SDL_FPoint size_{32, 32};   // 绘制及轴对齐碰撞框尺寸。
     SDL_FPoint velocity_{0, 0}; // 世界单位／秒。
     double angle_ = 0;         // 朝右为 0 度，顺时针为正。
     float moveSpeed_ = 0;

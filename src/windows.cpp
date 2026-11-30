@@ -170,6 +170,10 @@ void Windows::render() {
                     {static_cast<float>(x), static_cast<float>(y), 64, 64});
             }
         }
+        if (player_) {
+            graphics_->sprite(player_->spriteId()).draw(renderer_.get(),
+                player_->collisionBounds(), player_->angle());
+        }
     }
     menu_->draw(renderer_.get());
     require(SDL_RenderPresent(renderer_.get()), "Render present");
@@ -177,6 +181,7 @@ void Windows::render() {
 
 void Windows::shutdown() {
     running_ = false;
+    player_.reset();
     menu_.reset();
     graphics_.reset();
     resources_.reset();
@@ -199,10 +204,16 @@ void Windows::applyAction(MenuAction action) {
     switch (action) {
     case MenuAction::Start:
         changed = flow_.startGame(settings_.zombieCount);
-        if (changed) { clock_.startNewGame(); }
+        if (changed) {
+            player_ = std::make_unique<Player>();
+            clock_.startNewGame();
+        }
         break;
     case MenuAction::Resume: changed = flow_.resume(); break;
-    case MenuAction::MainMenu: changed = flow_.returnToMainMenu(); break;
+    case MenuAction::MainMenu:
+        changed = flow_.returnToMainMenu();
+        if (changed) { player_.reset(); }
+        break;
     case MenuAction::Settings:
         settingsOpen_ = true;
         controlsOpen_ = false;
