@@ -6,6 +6,8 @@
 #include "zombie/graphics.h"
 #include "zombie/menu.h"
 #include "zombie/player.h"
+#include "zombie/camera.h"
+#include "zombie/entity_move.h"
 
 namespace zombie {
 
@@ -34,6 +36,7 @@ private:
     // 菜单操作与状态切换后的输入／界面刷新。
     void applyAction(MenuAction action);
     void refreshState();
+    void resetGameInput();
     void changeDisplay(bool fullscreen);
 
     std::unique_ptr<SDL_Window, SdlDeleter> window_;
@@ -42,6 +45,8 @@ private:
     std::unique_ptr<GameGraphics> graphics_;
     std::unique_ptr<Menu> menu_;
     std::unique_ptr<Player> player_;
+    std::unique_ptr<EntityMove> entityMove_;
+    Camera camera_;
     GameFlow flow_;
     Settings settings_;
     std::filesystem::path settingsPath_;

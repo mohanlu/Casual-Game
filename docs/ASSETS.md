@@ -1,5 +1,40 @@
 # Demo 图片与字体清单
 
+## 分层玩家与可替换枪械（2026-12-01）
+
+正常玩家改为 `EntityMove` 分层绘制：左右腿、枪械、上半身和双手。`player_parts.png` 是通过内置 image_gen 参考旧玩家生成的透明部件图（1254×1254），独立于旧 `atlas.png` 加载。旧图集继续用于僵尸、物品、场景及玩家受伤／死亡占位图；后续接入受伤、死亡动画时需补齐分层状态。
+
+| 部件 | 源选区（x, y, 宽, 高） |
+|---|---|
+| 上半身，无枪无腿 | 166, 172, 346, 303 |
+| 单腿，复用于左右腿 | 770, 273, 345, 114 |
+| 默认步枪，无手 | 99, 907, 439, 103 |
+
+步态由公共 `EntityMove::update()` 按实际移动距离推进，每 64 世界单位一轮，两脚反相迈步，玩家最大前后位移为 5 世界单位。髋部固定在躯干遮挡区内，裤腿连接髋部和脚踝，鞋子独立绘制且大小固定；不再把两条完整腿放在身体两侧平移。侧步横向幅度为前后幅度的 45%，避免双腿交叉。停止时双脚立即恢复并排。碰撞框保持原来的 64×64，不随腿部动画摆动。
+
+共用代码位于 `include/zombie/entity_move.h` 和 `src/entity_move.cpp`。`Entity` 保存每个角色独立的步态相位、提供移动方向与局部坐标转换；`Player::update()` 和 `Zombie::update()` 都调用同一个移动入口。僵尸追踪 AI 尚未实现，后续只需提供方向。分层绘制接收 `const Entity&`，通过 `EntityMoveModel` 配置不同角色的身体／腿部图片，尺寸随角色基础尺寸缩放；僵尸等无枪角色省略可选武器参数即可。当前新增分层素材仍仅为玩家，后续僵尸分层素材需按同一规范制作（腿图朝右，前 70% 为裤腿、后 30% 为鞋）。
+
+### 修改或增加枪的模型
+
+默认参数集中在 `include/zombie/weapon_model.h`，不需要修改角色图片、步态或 `atlas.png`。把新的透明 PNG 放到 `src/images/`，图片枪口朝右；修改默认配置后重新构建并启动即可。也可以在创建玩家后调用 `Player::setWeaponModel()` 切换外观：
+
+```cpp
+WeaponModel model;
+model.texturePath = "images/my_rifle.png";
+model.source = {};             // 使用整张独立 PNG；图集则填写像素选区
+model.size = {38, 9};           // 世界单位中的显示宽高
+model.grip = {12, 5};           // 握把在显示矩形内的位置（不是原图像素）
+model.attachment = {10, 6};     // 玩家中心为原点，x 向前，y 向右侧
+model.muzzle = {38, 4};         // 显示矩形内的枪口位置
+player.setWeaponModel(model);
+```
+
+`Player::weaponMuzzlePosition()` 返回随玩家位置和朝向变化的世界坐标枪口，供后续子弹／枪口火光使用。此接口只管理外观，本次不包含切枪 UI、伤害、射速或开火逻辑。图片由 `Resources` 缓存，重启后读取修改的文件。
+
+生成方式：内置 image_gen，透明背景，旧 `player.png` 为风格参考。最终提示词：
+
+> Create one modular 2D game sprite atlas for the referenced tiny top-down survivor. This is a NEW clean pixel-art layered sprite sheet, same olive drab/brown tactical survivor palette. Square canvas, exactly 2 by 2 equal cells, fully TRANSPARENT background, no text, no grid. All objects viewed strictly from overhead, facing EAST/right; crisp pixel-art, limited colors, dark outlines. TOP LEFT cell: torso/head/arms ONLY, round brown-haired head over olive tactical vest, two bent arms extending to the right in a holding pose with small tan hands, absolutely NO GUN, NO LEGS, NO BOOTS. Center body at cell center. TOP RIGHT cell: ONE isolated olive trouser leg ending in a dark boot pointing right, horizontal, centered, no other body parts. BOTTOM LEFT cell: ONE isolated compact rifle, dark steel barrel pointing right, wood stock on left, top-down view, thin horizontal silhouette, no hands or person. BOTTOM RIGHT cell: completely empty transparent. Keep each component entirely inside its cell with generous transparent padding. All parts must be individually separable by quadrant; no shadows outside silhouettes, no backdrop, no labels.
+
 ## 当前素材（2026-11-26）
 
 已使用内置 image_gen 生成下面列出的 10 张图片，并转换为 32×32 PNG，保存至 `src/images/`。同时提供按既定顺序拼接的 `atlas.png`（160×64），程序优先加载图集。

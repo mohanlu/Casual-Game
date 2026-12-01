@@ -20,6 +20,7 @@ add_library(zombie_runtime
     src/graphics.cpp
     src/entity.cpp
     src/player.cpp
+    src/entity_move.cpp
     src/zombie.cpp
     src/item.cpp
     src/game_flow.cpp
