@@ -47,6 +47,11 @@ void Input::finishStep() {
     wheelY_ = 0;
 }
 
+SDL_FPoint Input::movementDirection() const {
+    return {static_cast<float>(key(SDL_SCANCODE_D).held - key(SDL_SCANCODE_A).held),
+        static_cast<float>(key(SDL_SCANCODE_S).held - key(SDL_SCANCODE_W).held)};
+}
+
 void Input::reset() {
     keys_ = {};
     mouseButtons_ = {};

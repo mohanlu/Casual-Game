@@ -16,6 +16,8 @@ public:
     void handleEvent(const SDL_Event& event);
     void finishStep();
     void reset();
+    // 相反方向相互抵消；由玩家统一归一化并应用移动速率。
+    SDL_FPoint movementDirection() const;
     const ButtonState& key(SDL_Scancode code) const { return keys_.at(code); }
     const ButtonState& mouseButton(Uint8 button) const { return mouseButtons_.at(button); }
     float mouseX() const { return mouseX_; }

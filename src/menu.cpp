@@ -42,7 +42,7 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
     eyebrow_.set(renderer, small, "生存行动  /  DEMO 01", accent);
     title_.set(renderer, large, title, accent);
     subtitle_.set(renderer, regular, subtitle, {186, 194, 187, 255});
-    footer_.set(renderer, small, state == GameState::Playing ? "世界与角色逻辑将在后续接入" : "",
+    footer_.set(renderer, small, state == GameState::Playing ? "WASD 移动 · 鼠标瞄准" : "",
         {139, 150, 145, 255});
     auto add = [&](const char* text, MenuAction action) {
         Button button;
@@ -62,10 +62,10 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
         binding("Esc / 空格 / P", "暂停 / 继续游戏");
         binding("鼠标左键（按住）", "点击/单发射击(连发)");
         binding("Esc", "返回上一级");
-        binding("W", "向上移动");
-        binding("S", "向下移动");
-        binding("A", "向左移动");
-        binding("D", "向右移动");
+        binding("W", "朝鼠标方向前进");
+        binding("S", "相对朝向后退");
+        binding("A", "相对朝向左侧移");
+        binding("D", "相对朝向右侧移");
         binding("鼠标移动", "瞄准");
         add("", MenuAction::Back);
         buttons_.back().rectangle = {24, 24, 48, 48};

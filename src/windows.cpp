@@ -1,5 +1,6 @@
 #include "zombie/windows.h"
 #include "zombie/viewport.h"
+#include <cmath>
 #include <stdexcept>
 
 namespace zombie {
@@ -42,6 +43,7 @@ void Windows::initialize() {
     resources_ = std::make_unique<Resources>(renderer_.get());
     graphics_ = std::make_unique<GameGraphics>();
     graphics_->load(*resources_, renderer_.get());
+    entityMove_ = std::make_unique<EntityMove>(*resources_);
     flow_ = GameFlow{};
     menu_ = std::make_unique<Menu>();
     refreshState();
@@ -91,9 +93,9 @@ void Windows::handleEvent(const SDL_Event& event) {
     switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running_ = false; break;
-    case SDL_EVENT_WINDOW_FOCUS_LOST: focused_ = false; input_.reset(); break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST: focused_ = false; resetGameInput(); break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: focused_ = true; break;
-    case SDL_EVENT_WINDOW_MINIMIZED: minimized_ = true; input_.reset(); break;
+    case SDL_EVENT_WINDOW_MINIMIZED: minimized_ = true; resetGameInput(); break;
     case SDL_EVENT_WINDOW_RESTORED: minimized_ = false; break;
     default: break;
     }
@@ -135,8 +137,7 @@ void Windows::handleGameEvent(const SDL_Event& event) {
             return;
         }
     }
-    // TODO(D03/D05): 接入游戏输入记录、移动、瞄准和射击。
-    return;
+    input_.handleEvent(event);
 }
 
 void Windows::advanceClock(Uint64 now) {
@@ -150,7 +151,21 @@ void Windows::advanceClock(Uint64 now) {
 void Windows::update(double deltaTime) {
     if (flow_.state() != GameState::Playing) { return; }
     flow_.update(deltaTime);
-    // TODO: 在此接入玩家、僵尸和补给更新；胜败调用 finishGame()。
+    if (player_) {
+        // 先用当前镜头换算鼠标朝向，同一步内按最新朝向决定前进和侧移。
+        updateViewport();
+        camera_.follow(player_->position(), viewWidth_, viewHeight_);
+        float windowX = 0, windowY = 0;
+        SDL_GetMouseState(&windowX, &windowY);
+        SDL_FPoint mouse;
+        require(SDL_RenderCoordinatesFromWindow(renderer_.get(), windowX, windowY, &mouse.x, &mouse.y),
+            "Aim coordinates");
+        player_->aimAt(camera_.screenToWorld(mouse));
+        player_->setRelativeMoveDirection(input_.movementDirection());
+        player_->update(deltaTime);
+        camera_.follow(player_->position(), viewWidth_, viewHeight_);
+    }
+    // TODO: 接入碰撞、僵尸和补给更新；胜败调用 finishGame()。
 }
 
 void Windows::updateViewport() {
@@ -164,15 +179,25 @@ void Windows::render() {
     require(SDL_SetRenderDrawColor(renderer_.get(), 24, 28, 34, 255), "Draw color");
     require(SDL_RenderClear(renderer_.get()), "Render clear");
     if (flow_.state() == GameState::Playing) {
-        for (int y = 0; y < viewHeight_; y += 64) {
-            for (int x = 0; x < viewWidth_; x += 64) {
+        // 每帧使用最新玩家位置及可视尺寸，窗口缩放后仍保持玩家居中。
+        if (player_) { camera_.follow(player_->position(), viewWidth_, viewHeight_); }
+        const auto origin = camera_.position();
+        // 地面锚定世界网格；向下取整使负坐标处也能铺满可视区域。
+        const float firstX = std::floor(origin.x / 64) * 64;
+        const float firstY = std::floor(origin.y / 64) * 64;
+        for (float y = firstY; y < origin.y + viewHeight_; y += 64) {
+            for (float x = firstX; x < origin.x + viewWidth_; x += 64) {
                 graphics_->sprite(SpriteId::ground).draw(renderer_.get(),
-                    {static_cast<float>(x), static_cast<float>(y), 64, 64});
+                    camera_.worldToScreen({x, y, 64, 64}));
             }
         }
         if (player_) {
-            graphics_->sprite(player_->spriteId()).draw(renderer_.get(),
-                player_->collisionBounds(), player_->angle());
+            if (player_->visualState() == VisualState::normal) {
+                entityMove_->draw(renderer_.get(), *resources_, *player_, camera_, &player_->weaponModel());
+            } else {
+                graphics_->sprite(player_->spriteId()).draw(renderer_.get(),
+                    camera_.worldToScreen(player_->collisionBounds()), player_->angle());
+            }
         }
     }
     menu_->draw(renderer_.get());
@@ -182,6 +207,7 @@ void Windows::render() {
 void Windows::shutdown() {
     running_ = false;
     player_.reset();
+    entityMove_.reset();
     menu_.reset();
     graphics_.reset();
     resources_.reset();
@@ -193,8 +219,13 @@ void Windows::shutdown() {
     clock_.reset(0);
 }
 
-void Windows::refreshState() {
+void Windows::resetGameInput() {
     input_.reset();
+    if (player_) { player_->setMoveDirection({0, 0}); }
+}
+
+void Windows::refreshState() {
+    resetGameInput();
     menu_->setSize(viewWidth_, viewHeight_);
     menu_->rebuild(flow_.state(), *resources_, renderer_.get(), settings_, settingsOpen_, settingsStatus_.c_str(), controlsOpen_);
 }
