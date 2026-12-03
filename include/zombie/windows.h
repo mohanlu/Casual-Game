@@ -1,19 +1,20 @@
 #pragma once
 
 #include "zombie/game_clock.h"
+#include "zombie/arena.h"
 #include "zombie/input.h"
 #include "zombie/resources.h"
 #include "zombie/graphics.h"
 #include "zombie/menu.h"
 #include "zombie/player.h"
 #include "zombie/camera.h"
-#include "zombie/entity_move.h"
+#include <optional>
 
 namespace zombie {
 
 class Windows {
 public:
-    Windows() = default;
+    explicit Windows(std::optional<std::uint32_t> launchSeed = std::nullopt) : launchSeed_(launchSeed) {}
     ~Windows();
     Windows(const Windows&) = delete;
     Windows& operator=(const Windows&) = delete;
@@ -27,6 +28,9 @@ private:
     void initialize();
     void handleEvent(const SDL_Event& event);
     void handleMenuEvent(const SDL_Event& event); // 处理菜单按钮、返回及暂停恢复操作。
+    bool handleSetupInput(const SDL_Event& event);
+    void setSeedFocus(bool focused);
+    void editSeed(std::string_view digits);
     void handleGameEvent(const SDL_Event& event); // 处理游戏快捷键及后续角色操作。
     void update(double deltaTime);
     void advanceClock(Uint64 now);
@@ -45,14 +49,15 @@ private:
     std::unique_ptr<GameGraphics> graphics_;
     std::unique_ptr<Menu> menu_;
     std::unique_ptr<Player> player_;
-    std::unique_ptr<EntityMove> entityMove_;
+    std::optional<std::uint32_t> launchSeed_;
+    arena::Layout arena_;
     Camera camera_;
     GameFlow flow_;
     Settings settings_;
     std::filesystem::path settingsPath_;
-    bool settingsOpen_ = false;
-    bool controlsOpen_ = false;
-    std::string settingsStatus_;
+    MenuPage page_ = MenuPage::Default;
+    RoundSetup setup_;
+    std::string menuStatus_;
     Input input_;
     GameClock clock_;
     bool sdlInitialized_ = false;

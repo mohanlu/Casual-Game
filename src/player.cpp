@@ -1,29 +1,19 @@
 #include "zombie/player.h"
-#include "zombie/entity_move.h"
 #include <cmath>
 #include <stdexcept>
 
 namespace zombie {
+namespace {
+constexpr double pi = 3.14159265358979323846;
+}
+
 Player::Player(SDL_FPoint position, const PlayerAttributes& attributes)
-    : Entity(position, attributes.moveSpeed) {
+    : Entity(position, attributes.moveSpeed, 32) {
     if (attributes.maxHealth <= 0 || !std::isfinite(attributes.moveSpeed) || attributes.moveSpeed < 0) {
         throw std::invalid_argument("Player health must be positive and speed must be finite and nonnegative");
     }
     maxHealth_ = attributes.maxHealth;
     health_ = maxHealth_;
-    size_ = {64, 64}; // 玩家图像及碰撞框按原尺寸放大两倍。
-}
-
-void Player::update(double deltaTime) {
-    EntityMove::update(*this, deltaTime);
-}
-
-void Player::setRelativeMoveDirection(SDL_FPoint input) {
-    const double radians = angle_ * (3.14159265358979323846 / 180);
-    const float forwardX = static_cast<float>(std::cos(radians));
-    const float forwardY = static_cast<float>(std::sin(radians));
-    setMoveDirection({-input.y * forwardX - input.x * forwardY,
-        -input.y * forwardY + input.x * forwardX});
 }
 
 void Player::setWeaponModel(const WeaponModel& model) {
@@ -39,20 +29,24 @@ void Player::setWeaponModel(const WeaponModel& model) {
     weaponModel_ = model;
 }
 
+SDL_FPoint Player::localToWorld(SDL_FPoint local) const {
+    const double radians = facingAngle_ * pi / 180;
+    const double cosAngle = std::cos(radians);
+    const double sinAngle = std::sin(radians);
+    return {position_.x + static_cast<float>(local.x * cosAngle - local.y * sinAngle),
+        position_.y + static_cast<float>(local.x * sinAngle + local.y * cosAngle)};
+}
+
 SDL_FPoint Player::weaponMuzzlePosition() const {
     return localToWorld({weaponModel_.attachment.x + weaponModel_.muzzle.x - weaponModel_.grip.x,
         weaponModel_.attachment.y + weaponModel_.muzzle.y - weaponModel_.grip.y});
 }
 
 void Player::aimAt(SDL_FPoint target) {
+    if (health() == 0) { return; }
     const double dx = static_cast<double>(target.x) - position_.x;
     const double dy = static_cast<double>(target.y) - position_.y;
     if (dx == 0 && dy == 0) { return; }
-    constexpr double radiansToDegrees = 180.0 / 3.14159265358979323846;
-    angle_ = std::atan2(dy, dx) * radiansToDegrees;
-}
-
-SpriteId Player::spriteId() const {
-    return actorSprite(ActorType::player, visualState_);
+    facingAngle_ = std::atan2(dy, dx) * 180 / pi;
 }
 } // namespace zombie

@@ -1,16 +1,23 @@
 #include "zombie/windows.h"
+#include "zombie/arena.h"
 #include "zombie/player.h"
 #include "zombie/zombie.h"
+#include <algorithm>
 #include <type_traits>
 #include "zombie/viewport.h"
 #include <SDL3_image/SDL_image.h>
 #include <cmath>
 #include <iostream>
 #include <fstream>
+#include <limits>
+#include <queue>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace {
+const zombie::arena::Layout openArena;
+
 void check(bool condition, const char* message) {
     if (!condition) { throw std::runtime_error(message); }
 }
@@ -111,20 +118,20 @@ void testActors() {
     static_assert(std::is_abstract_v<zombie::Entity>);
     static_assert(std::has_virtual_destructor_v<zombie::Entity>);
     zombie::Player player;
-    check(player.position().x == 320 && player.position().y == 240 && player.angle() == 0,
-        "Player spawns at the configured center facing right");
+    check(player.position().x == 320 && player.position().y == 240 && player.facingAngle() == 0,
+        "Player spawns at the configured center with the gun facing right");
     const auto spawnBounds = player.collisionBounds();
-    check(spawnBounds.x == 288 && spawnBounds.y == 208 && spawnBounds.w == 64 && spawnBounds.h == 64,
+    check(spawnBounds.x == 304 && spawnBounds.y == 224 && spawnBounds.w == 32 && spawnBounds.h == 32,
         "Collision bounds must be centered on spawn");
     zombie::Player customized({80, 90}, {150, 220});
     check(customized.health() == 150 && customized.maxHealth() == 150 && customized.moveSpeed() == 220 &&
         player.health() == 100 && player.moveSpeed() == 180, "Player attributes are independently configurable");
     customized.setPosition({100, 120});
-    customized.setAngle(90);
+    customized.aimAt({100, 220});
     customized.setVelocity({220, 0});
-    customized.update(1);
+    customized.update(1, openArena);
     const auto movedBounds = customized.collisionBounds();
-    check(movedBounds.x == 288 && movedBounds.y == 88 && movedBounds.w == 64 && movedBounds.h == 64,
+    check(movedBounds.x == 304 && movedBounds.y == 104 && movedBounds.w == 32 && movedBounds.h == 32,
         "Bounds follow movement and remain axis aligned");
     zombie::Zombie enemy({740, 100});
     zombie::Entity& playerEntity = player;
@@ -162,7 +169,7 @@ void testCamera() {
         camera.follow(player.position(), view.x, view.y);
         const auto drawn = camera.worldToScreen(player.collisionBounds());
         check(drawn.x + drawn.w / 2 == view.x / 2 && drawn.y + drawn.h / 2 == view.y / 2 &&
-            drawn.w == 64 && drawn.h == 64, "Player stays centered at unchanged size after viewport resize");
+            drawn.w == 32 && drawn.h == 32, "Player stays centered at unchanged size after viewport resize");
     }
     check(player.position().x == 420 && player.position().y == 190,
         "Camera follow must not modify player world position");
@@ -176,13 +183,14 @@ void testPlayerControls() {
     for (int fps : {30, 60, 144}) {
         for (const auto direction : {SDL_FPoint{1, 0}, {-1, 0}, {0, 1}, {0, -1},
                 {1, 1}, {1, -1}, {-1, 1}, {-1, -1}}) {
-            zombie::Player player({0, 0});
+            const SDL_FPoint start{300, 208};
+            zombie::Player player(start);
             zombie::FixedStep clock;
             player.setMoveDirection(direction);
             for (int frame = 0; frame < fps; ++frame) {
-                clock.advance(1.0 / fps, [&](double dt) { player.update(dt); });
+                clock.advance(1.0 / fps, [&](double dt) { player.update(dt, openArena); });
             }
-            check(std::abs(std::hypot(player.position().x, player.position().y) - 180) < 0.001,
+            check(std::abs(std::hypot(player.position().x - start.x, player.position().y - start.y) - 180) < 0.001,
                 "Cardinal and diagonal movement must cover 180 units per second at every render rate");
         }
     }
@@ -210,141 +218,293 @@ void testPlayerControls() {
     key(SDL_SCANCODE_S, false);
     input.reset();
     player.setMoveDirection(input.movementDirection());
-    player.update(1);
+    player.update(1, openArena);
     check(player.position().x == 0 && player.position().y == 0, "Input reset stops held movement");
 
     const SDL_FPoint targets[] = {{100, 0}, {0, 100}, {-100, 0}, {0, -100}, {100, 100}};
     const double angles[] = {0, 90, 180, -90, 45};
     for (int i = 0; i < 5; ++i) {
         player.aimAt(targets[i]);
-        check(std::abs(player.angle() - angles[i]) < 1e-6, "Aim uses clockwise degrees from right");
+        check(std::abs(player.facingAngle() - angles[i]) < 1e-6, "Aim uses clockwise degrees from right");
     }
     player.aimAt(player.position());
-    check(player.angle() == 45, "Overlapping cursor preserves facing");
+    check(player.facingAngle() == 45, "Overlapping cursor preserves the player facing angle");
     zombie::Camera camera;
     for (auto position : {SDL_FPoint{320, 240}, {-500, -800}, {1800, 900}}) {
         player.setPosition(position);
         for (auto view : {SDL_FPoint{960, 720}, {1280, 720}, {960, 1280}}) {
             camera.follow(position, view.x, view.y);
             player.aimAt(camera.screenToWorld({view.x / 2 + 100, view.y / 2 - 100}));
-            check(std::abs(player.angle() + 45) < 1e-6, "Aim remains correct after camera movement and resize");
+            check(std::abs(player.facingAngle() + 45) < 1e-6, "Aim remains correct after camera movement and resize");
         }
     }
 }
 
-void testRelativeMovement() {
-    zombie::Player player({0, 0});
-    const SDL_FPoint forward[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {0.6f, 0.8f}};
-    for (const auto direction : forward) {
-        player.aimAt({direction.x * 100, direction.y * 100});
-        for (const auto input : {SDL_FPoint{0, -1}, {0, 1}, {-1, 0}, {1, 0}, {1, -1}, {-1, 1}}) {
-            player.setRelativeMoveDirection(input);
-            const auto velocity = player.velocity();
-            const float length = std::hypot(input.x, input.y);
-            check(std::abs(velocity.x * direction.x + velocity.y * direction.y + input.y / length * 180) < 0.001 &&
-                std::abs(-velocity.x * direction.y + velocity.y * direction.x - input.x / length * 180) < 0.001,
-                "W/S move forward/backward and A/D strafe relative to cursor with diagonal normalization");
-            check(std::abs(std::hypot(velocity.x, velocity.y) - 180) < 0.001, "Relative movement preserves speed");
-        }
+void testArenaCollision() {
+    zombie::Player player({320, 240});
+    zombie::Zombie enemy({740, 100});
+    const zombie::arena::Layout layout(42);
+    const auto& wall = layout.walls().front();
+    const auto& map = zombie::arena::bounds;
+    for (auto* actor : {static_cast<zombie::Entity*>(&player), static_cast<zombie::Entity*>(&enemy)}) {
+        const float halfWidth = actor->size().x / 2;
+        const float halfHeight = actor->size().y / 2;
+        auto drive = [&](SDL_FPoint start, SDL_FPoint displacement, SDL_FPoint expected,
+                         const zombie::arena::Layout& activeMap) {
+            check(activeMap.canOccupy(start, actor->size()), "Collision test starts on open ground");
+            actor->setPosition(start);
+            actor->setVelocity(displacement);
+            actor->update(1, activeMap);
+            check(actor->position().x == expected.x && actor->position().y == expected.y &&
+                activeMap.canOccupy(actor->position(), actor->size()), "Actor stops at the correct wall or map edge");
+        };
+        const float wallRight = wall.x + wall.w;
+        const float wallBottom = wall.y + wall.h;
+        drive({wall.x - 24, wall.y + 32}, {500, 32}, {wall.x - halfWidth, wall.y + 64}, layout);
+        drive({wall.x - halfWidth, wall.y + 64}, {500, 0}, {wall.x - halfWidth, wall.y + 64}, layout);
+        drive({wallRight + 24, wall.y + 32}, {-500, 0}, {wallRight + halfWidth, wall.y + 32}, layout);
+        drive({wall.x + 32, wall.y - 24}, {0, 500}, {wall.x + 32, wall.y - halfHeight}, layout);
+        drive({wall.x + 32, wallBottom + 24}, {0, -500}, {wall.x + 32, wallBottom + halfHeight}, layout);
+        drive({320, 240}, {-2000, -2000}, {map.x + halfWidth, map.y + halfHeight}, openArena);
+        drive({1000, 550}, {2000, 2000}, {map.x + map.w - halfWidth, map.y + map.h - halfHeight}, openArena);
     }
-    player.aimAt({0, -100});
-    player.setRelativeMoveDirection({0, -1});
-    check(player.velocity().y == -180, "Held W follows changed aim immediately");
-    player.aimAt(player.position());
-    player.setRelativeMoveDirection({0, -1});
-    check(player.velocity().y == -180, "Cursor on center preserves previous forward direction");
-    player.setRelativeMoveDirection({0, 0});
-    player.update(1);
-    check(player.position().x == 0 && player.position().y == 0, "Released relative controls stop movement");
 }
 
-void testPlayerAnimation() {
-    zombie::Player player({0, 0});
-    check(player.footOffset(true).x == player.footOffset(false).x &&
-        player.footOffset(true).y < player.footOffset(false).y, "Idle feet stand side by side");
-    player.setMoveDirection({1, 0});
-    player.update(16.0 / 180);
-    check(std::abs(player.footOffset(true).x - 19) < 0.001 &&
-        std::abs(player.footOffset(false).x - 9) < 0.001, "First half stride alternates feet");
-    player.update(32.0 / 180);
-    check(std::abs(player.footOffset(true).x - 9) < 0.001 &&
-        std::abs(player.footOffset(false).x - 19) < 0.001, "Second half stride reverses feet");
-    player.setMoveDirection({0, 0});
-    check(player.footOffset(true).x == player.footOffset(false).x, "Stop immediately restores standing pose");
+void testArenaSeeds() {
+    namespace arena = zombie::arena;
+    check(arena::parseSeed("0") == 0u && arena::parseSeed("4294967295") == std::numeric_limits<std::uint32_t>::max() &&
+        !arena::parseSeed("4294967296") && !arena::parseSeed("-1") && !arena::parseSeed("1x"), "Seed input range");
+    const arena::Layout first(42), repeated(42), different(43);
+    auto equalRect = [](const SDL_FRect& a, const SDL_FRect& b) {
+        return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+    };
+    check(std::equal(first.walls().begin(), first.walls().end(), repeated.walls().begin(), repeated.walls().end(), equalRect),
+        "The same seed reproduces the same walls in the same order");
+    check(!std::equal(first.walls().begin(), first.walls().end(), different.walls().begin(), different.walls().end(), equalRect),
+        "Different seeds can change both wall positions and shapes");
+
+    const zombie::Player player;
+    const zombie::Zombie enemy;
+    auto checkSpawns = [&](const arena::Layout& layout) {
+        check(layout.walls().size() == 8, "Each sector contributes one wall");
+        check(layout.canOccupy(player.position(), player.size()) && layout.canOccupy({64, 64}, player.size()),
+            "The player spawn and reserved ammo area stay open");
+        for (int y = arena::zombieSpawnMinY; y <= arena::zombieSpawnMaxY; ++y) {
+            check(layout.canOccupy({static_cast<float>(arena::zombieSpawnX), static_cast<float>(y)}, enemy.size()),
+                "The entire spawn line fits a zombie without hitting walls or edges");
+        }
+    };
+    for (std::uint32_t seed = 0; seed < 64; ++seed) { checkSpawns(arena::Layout(seed)); }
+    checkSpawns(arena::Layout(std::numeric_limits<std::uint32_t>::max()));
+}
+
+void testArenaConnectivity(const zombie::arena::Layout& layout) {
+    namespace arena = zombie::arena;
+    const zombie::Player player;
+    const zombie::Zombie enemy;
+    const auto& ammo = arena::ammoSpawnArea;
+    check(ammo.x == 0 && ammo.y == 0 && ammo.w == 640 && ammo.h == 480, "Ammo spawn coordinates stay fixed");
+    check(arena::zombieSpawnX == 740 && arena::zombieSpawnMinY == 0 && arena::zombieSpawnMaxY == 479,
+        "Zombie spawn coordinates stay fixed");
+
+    // 墙面、地图边缘和碰撞框半宽都对齐到 4 单位，沿网格测试两个尺寸的连通性。
+    constexpr int step = 4;
+    constexpr int columns = static_cast<int>(arena::bounds.w) / step + 1;
+    constexpr int rows = static_cast<int>(arena::bounds.h) / step + 1;
+    for (const auto size : {player.size(), enemy.size()}) {
+        std::array<std::array<bool, columns>, rows> reached{};
+        std::queue<SDL_Point> frontier;
+        auto visit = [&](SDL_Point cell) {
+            if (cell.x < 0 || cell.x >= columns || cell.y < 0 || cell.y >= rows || reached[cell.y][cell.x]) {
+                return;
+            }
+            const SDL_FPoint center{arena::bounds.x + cell.x * step, arena::bounds.y + cell.y * step};
+            if (layout.canOccupy(center, size)) {
+                reached[cell.y][cell.x] = true;
+                frontier.push(cell);
+            }
+        };
+        visit({static_cast<int>(player.position().x - arena::bounds.x) / step,
+            static_cast<int>(player.position().y - arena::bounds.y) / step});
+        while (!frontier.empty()) {
+            const auto cell = frontier.front();
+            frontier.pop();
+            visit({cell.x - 1, cell.y}); visit({cell.x + 1, cell.y});
+            visit({cell.x, cell.y - 1}); visit({cell.x, cell.y + 1});
+        }
+
+        int supplyPositions = 0;
+        for (int row = 0; row < rows; ++row) {
+            for (int col = 0; col < columns; ++col) {
+                const SDL_FPoint center{arena::bounds.x + col * step, arena::bounds.y + row * step};
+                check(reached[row][col] == layout.canOccupy(center, size), "No open passage is isolated from the player spawn");
+                if (reached[row][col] && center.x >= ammo.x && center.x < ammo.x + ammo.w &&
+                    center.y >= ammo.y && center.y < ammo.y + ammo.h) {
+                    ++supplyPositions;
+                }
+            }
+        }
+        check(supplyPositions > 0, "Fixed supply area offers reachable positions");
+    }
+}
+
+void testMovementIndependentOfAim() {
+    zombie::Player player;
+    zombie::Input input;
+    const auto start = player.position();
+    const SDL_Scancode keys[] = {SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D};
+    const SDL_FPoint directions[] = {{0, -1}, {-1, 0}, {0, 1}, {1, 0}};
+    for (int index = 0; index < 4; ++index) {
+        input.reset();
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.scancode = keys[index];
+        input.handleEvent(event);
+        for (const auto aim : directions) {
+            player.setPosition(start);
+            player.aimAt({start.x + aim.x * 100, start.y + aim.y * 100});
+            player.setMoveDirection(input.movementDirection());
+            player.update(0.1, openArena);
+            check(player.position().x == start.x + 18 * directions[index].x &&
+                player.position().y == start.y + 18 * directions[index].y,
+                "Each WASD key moves along a fixed axis at every facing angle");
+        }
+    }
+}
+
+void testWeaponModel() {
+    zombie::Player player({100, 100});
     auto model = player.weaponModel();
     model.attachment = {10, 2}; model.grip = {3, 4}; model.muzzle = {23, 4};
     model.texturePath = "images/custom-rifle.png";
     player.setWeaponModel(model);
-    player.setPosition({100, 100}); player.setAngle(90);
+    player.aimAt({100, 200});
     const auto muzzle = player.weaponMuzzlePosition();
     check(std::abs(muzzle.x - 98) < 0.001 && std::abs(muzzle.y - 130) < 0.001,
-        "Weapon grip and muzzle rotate around player attachment");
+        "Weapon grip and muzzle rotate with aim");
     check(player.weaponModel().texturePath == model.texturePath && player.ammo() == 100 && player.health() == 100,
         "Replacing weapon appearance preserves gameplay data");
     model.size.x = -1;
     bool rejected = false;
     try { player.setWeaponModel(model); } catch (const std::invalid_argument&) { rejected = true; }
     check(rejected && player.weaponModel().size.x > 0, "Invalid model does not replace equipped appearance");
-    zombie::Zombie enemy({0, 0});
-    enemy.setMoveDirection({1, 1});
-    enemy.update(16.0 / enemy.moveSpeed());
-    check(std::abs(std::hypot(enemy.position().x, enemy.position().y) - 16) < 0.001 &&
-        enemy.footOffset(true).x > enemy.footOffset(false).x,
-        "Zombie uses shared normalized movement and independent gait without player input");
-    enemy.setMoveDirection({0, 0});
-    check(enemy.footOffset(true).x == enemy.footOffset(false).x, "Zombie stops in shared idle pose");
-    player.setPosition({0, 0}); player.setAngle(0);
-    for (auto direction : {SDL_FPoint{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}}) {
-        player.setMoveDirection(direction);
-        for (int step = 0; step < 60; ++step) {
-            player.update(1.0 / 60);
-            const auto left = zombie::EntityMove::legPose(player, true);
-            const auto right = zombie::EntityMove::legPose(player, false);
-            check(left.hip.x == -9 && right.hip.x == -9 && left.hip.y == -5.5f && right.hip.y == 5.5f,
-                "Hip joints stay anchored beneath torso for every stride");
-            check(left.foot.y < 0 && right.foot.y > 0, "Strafing legs must not cross sides");
-        }
-    }
+
+    const zombie::arena::Layout layout(42);
+    const auto& wall = layout.walls().front();
+    player = zombie::Player({wall.x - 32, wall.y + 32});
+    player.aimAt({wall.x, player.position().y});
+    player.setMoveDirection({1, 0});
+    player.update(1, layout);
+    const auto bounds = player.collisionBounds();
+    check(bounds.x + bounds.w == wall.x && player.weaponMuzzlePosition().x > wall.x,
+        "Aiming through a wall does not stop the square from reaching the wall");
+    player.aimAt({player.position().x, wall.y + 250});
+    player.update(1, layout);
+    check(player.collisionBounds().x == bounds.x && player.collisionBounds().y == bounds.y,
+        "Rotating the weapon at a wall does not change collision");
 }
 
-void testPlayerLayers() {
+void testActorDrawing() {
     check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
     {
         std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
-            SDL_CreateSurface(900, 360, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+            SDL_CreateSurface(256, 192, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+        check(surface != nullptr, SDL_GetError());
         std::unique_ptr<SDL_Renderer, zombie::SdlDeleter> renderer(SDL_CreateSoftwareRenderer(surface.get()));
         check(renderer != nullptr, SDL_GetError());
+
         zombie::Resources resources(renderer.get());
-        zombie::EntityMove entityMove(resources);
+        zombie::GameGraphics graphics;
+        graphics.load(resources);
         zombie::Camera camera;
-        SDL_SetRenderDrawColor(renderer.get(), 70, 80, 70, 255);
-        SDL_RenderClear(renderer.get());
-        SDL_SetRenderScale(renderer.get(), 3, 3);
-        for (int pose = 0; pose < 4; ++pose) {
-            zombie::Player player;
-            if (pose == 1 || pose == 2) {
-                player.setMoveDirection({1, 0});
-                player.update((pose == 1 ? 16.0 : 48.0) / 180);
+        zombie::Player player({80, 80});
+        zombie::Zombie enemy({200, 80});
+        auto clear = [&] {
+            check(SDL_SetRenderDrawColor(renderer.get(), 24, 28, 34, 255) &&
+                SDL_RenderClear(renderer.get()), SDL_GetError());
+        };
+        auto present = [&] { check(SDL_RenderPresent(renderer.get()), SDL_GetError()); };
+        auto render = [&] {
+            clear();
+            graphics.drawPlayer(renderer.get(), resources, camera, player);
+            graphics.drawZombie(renderer.get(), camera, enemy);
+            present();
+        };
+        auto pixels = [&](int left, int top, int width, int height) {
+            std::vector<Uint32> result;
+            for (int y = top; y < top + height; ++y) {
+                for (int x = left; x < left + width; ++x) {
+                    Uint8 red, green, blue, alpha;
+                    check(SDL_ReadSurfacePixel(surface.get(), x, y, &red, &green, &blue, &alpha), SDL_GetError());
+                    result.push_back((static_cast<Uint32>(red) << 16) | (static_cast<Uint32>(green) << 8) | blue);
+                }
             }
-            player.setPosition({35.0f + pose * 73, 60});
-            if (pose == 3) {
-                player.setAngle(90);
-                auto model = player.weaponModel();
-                model.size = {28, 7}; model.grip = {9, 4}; model.muzzle = {28, 3};
-                player.setWeaponModel(model);
-            }
-            entityMove.draw(renderer.get(), resources, player, camera, &player.weaponModel());
-        }
-        SDL_RenderPresent(renderer.get());
-        if (const char* output = SDL_getenv("ZOMBIE_PLAYER_PREVIEW")) {
-            check(IMG_SavePNG(surface.get(), output), SDL_GetError());
-        }
-        // 透明空白不能遮盖背景；角色中心必须有可见像素。
-        Uint8 r, g, b, a;
-        check(SDL_ReadSurfacePixel(surface.get(), 0, 0, &r, &g, &b, &a) && r == 70 && g == 80,
-            "Layer atlas must preserve transparent background");
-        check(SDL_ReadSurfacePixel(surface.get(), 90, 180, &r, &g, &b, &a) && (r != 70 || g != 80),
-            "Layered player must be visible");
+            return result;
+        };
+        auto actorPixels = [&](const zombie::Entity& entity) {
+            const auto bounds = entity.collisionBounds();
+            return pixels(static_cast<int>(bounds.x), static_cast<int>(bounds.y),
+                static_cast<int>(bounds.w), static_cast<int>(bounds.h));
+        };
+        auto hasDrawing = [&](int left, int top, int width, int height) {
+            const auto area = pixels(left, top, width, height);
+            return std::any_of(area.begin(), area.end(), [](Uint32 color) { return color != 0x181c22; });
+        };
+
+        render();
+        const auto upperBodyFacingRight = pixels(66, 68, 10, 10);
+        check(hasDrawing(96, 81, 9, 7) && !hasDrawing(73, 96, 10, 9),
+            "The normal model draws a gun facing right");
+        player.aimAt({80, 160});
+        render();
+        check(pixels(66, 68, 10, 10) != upperBodyFacingRight &&
+            !hasDrawing(96, 81, 9, 7) && hasDrawing(73, 96, 10, 9),
+            "The torso and gun both rotate toward the cursor");
+
+        const auto normalPlayer = actorPixels(player);
+        const auto normalEnemy = actorPixels(enemy);
+        const auto normalGun = pixels(73, 96, 10, 9);
+        player.takeDamage(20);
+        enemy.takeDamage(20);
+        check(player.health() == 80 && enemy.health() == 80 && player.visualState() == zombie::VisualState::hurt &&
+            enemy.visualState() == zombie::VisualState::hurt, "Nonlethal damage selects the hurt sprites");
+        render();
+        const auto hurtPlayer = actorPixels(player);
+        check(hurtPlayer != normalPlayer, "The player torso changes color when hurt");
+        check(pixels(73, 96, 10, 9) == normalGun, "The equipped gun keeps its color and position");
+        check(std::equal(normalPlayer.begin(), normalPlayer.end(), hurtPlayer.begin(), [](Uint32 normal, Uint32 hurt) {
+            // 红色通道仅允许半透明边缘混合时的舍入误差。
+            return std::abs(static_cast<int>(normal >> 16) - static_cast<int>(hurt >> 16)) <= 2;
+        }), "The player hurt state keeps the same legless silhouette and facing");
+        const auto hurtEnemy = actorPixels(enemy);
+        clear();
+        graphics.sprite(enemy.spriteId()).draw(renderer.get(), enemy.collisionBounds());
+        present();
+        check(actorPixels(enemy) == hurtEnemy && hurtEnemy != normalEnemy, "Zombie still uses its atlas hurt image");
+        player.update(0.2, openArena);
+        enemy.update(0.2, openArena);
+        render();
+        check(actorPixels(player) == normalPlayer && actorPixels(enemy) == normalEnemy,
+            "Actors return to their normal images when the hurt timer expires");
+
+        player.takeDamage(200);
+        enemy.takeDamage(200);
+        player.setMoveDirection({1, 0});
+        player.aimAt({200, 80});
+        player.update(1, openArena);
+        check(player.health() == 0 && enemy.health() == 0 &&
+            player.visualState() == zombie::VisualState::dead && enemy.visualState() == zombie::VisualState::dead &&
+            player.position().x == 80 && player.position().y == 80 && player.facingAngle() == 90,
+            "Lethal damage selects the death sprites and freezes the player's pose");
+        render();
+        const auto deadPlayer = actorPixels(player);
+        const auto deadEnemy = actorPixels(enemy);
+        clear();
+        graphics.sprite(player.spriteId()).draw(renderer.get(), player.collisionBounds(), player.facingAngle());
+        graphics.sprite(enemy.spriteId()).draw(renderer.get(), enemy.collisionBounds());
+        present();
+        check(actorPixels(player) == deadPlayer && deadPlayer != normalPlayer &&
+            actorPixels(enemy) == deadEnemy && deadEnemy != normalEnemy, "Death uses the original atlas images");
     }
     SDL_Quit();
 }
@@ -450,7 +610,7 @@ void testLifecycle() {
 
 void testPauseSettingsFlow() {
     for (bool escapeBack : {false, true}) {
-        zombie::Windows window;
+        zombie::Windows window(0u);
         std::thread events([escapeBack] {
             SDL_Delay(200);
             auto sendKey = [](SDL_Scancode key, bool repeat = false) {
@@ -473,22 +633,22 @@ void testPauseSettingsFlow() {
             e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
             SDL_PushEvent(&e);
             click(480, 450); // 主菜单 -> 设置
-            click(380, 570); // 设置 -> 键位
+            click(480, 448); // 设置 -> 键位
             if (escapeBack) { sendKey(SDL_SCANCODE_ESCAPE); }
             else { click(48, 48); }
             click(48, 48); // 设置 -> 主菜单
             click(480, 380); // 开始游戏
+            click(480, 542); // 开局配置 -> 进入游戏
             sendKey(SDL_SCANCODE_P);
             sendKey(SDL_SCANCODE_P, true); // 长按不能恢复
             click(480, 425); // 暂停 -> 设置
             sendKey(SDL_SCANCODE_SPACE); // 设置内不能恢复游戏
             sendKey(SDL_SCANCODE_P);
-            click(380, 570); // 暂停设置 -> 键位
+            click(480, 448); // 暂停设置 -> 键位
             sendKey(SDL_SCANCODE_SPACE);
             sendKey(SDL_SCANCODE_P); // 键位界面也不能恢复游戏
             if (escapeBack) { sendKey(SDL_SCANCODE_ESCAPE); }
             else { click(48, 48); } // 键位 -> 设置
-            click(600, 385); // 已锁定的僵尸选项
             if (escapeBack) { sendKey(SDL_SCANCODE_ESCAPE); }
             else { click(48, 48); }
             click(480, 370); // 返回暂停菜单后继续
@@ -513,9 +673,9 @@ void testResultKeys() {
             SDL_Event e{};
             e.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
             SDL_PushEvent(&e);
-            auto key = [](SDL_Scancode code, bool repeat = false) {
+            auto key = [](SDL_Scancode code, bool repeat = false, SDL_Keymod mod = SDL_KMOD_NONE) {
                 SDL_Event k{};
-                k.type = SDL_EVENT_KEY_DOWN; k.key.scancode = code; k.key.repeat = repeat;
+                k.type = SDL_EVENT_KEY_DOWN; k.key.scancode = code; k.key.repeat = repeat; k.key.mod = mod;
                 SDL_PushEvent(&k);
             };
             key(SDL_SCANCODE_V); // 主菜单不能触发结算。
@@ -525,6 +685,25 @@ void testResultKeys() {
             SDL_PushEvent(&e);
             e.type = SDL_EVENT_MOUSE_BUTTON_UP;
             SDL_PushEvent(&e);
+            if (scenario == 1) {
+                // 超范围种子应留在配置页；全选替换、退格后以 42 开局。
+                e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                e.button.x = 480; e.button.y = 434;
+                SDL_PushEvent(&e);
+                e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                SDL_PushEvent(&e);
+                SDL_Event input{};
+                input.type = SDL_EVENT_TEXT_INPUT;
+                input.text.text = "4294967296";
+                SDL_PushEvent(&input);
+                key(SDL_SCANCODE_RETURN);
+                key(SDL_SCANCODE_V);
+                key(SDL_SCANCODE_A, false, SDL_KMOD_CTRL);
+                input.text.text = "420";
+                SDL_PushEvent(&input);
+                key(SDL_SCANCODE_BACKSPACE);
+            }
+            key(SDL_SCANCODE_RETURN);
             if (scenario == 3) { key(SDL_SCANCODE_P); }
             if (scenario == 0) { key(SDL_SCANCODE_V); key(SDL_SCANCODE_X); }
             else if (scenario == 1) { key(SDL_SCANCODE_X); key(SDL_SCANCODE_V); }
@@ -543,7 +722,7 @@ void testSettings() {
     std::filesystem::remove(path);
     zombie::Settings settings;
     settings.loadDisplay(path);
-    check(!settings.fullscreen && settings.zombieCount == 50, "Default settings");
+    check(!settings.fullscreen, "Default display settings");
     settings.fullscreen = true;
     check(settings.saveDisplay(path), "Save fullscreen");
     zombie::Settings reopened;
@@ -593,7 +772,7 @@ void testMenus() {
         SDL_SetRenderDrawBlendMode(renderer.get(), SDL_BLENDMODE_BLEND);
         zombie::Resources resources(renderer.get());
         zombie::GameGraphics graphics;
-        graphics.load(resources, renderer.get());
+        graphics.load(resources);
         zombie::Menu menu;
         using S = zombie::GameState;
         using A = zombie::MenuAction;
@@ -621,7 +800,7 @@ void testMenus() {
             SDL_Event event{};
             event.type = SDL_EVENT_KEY_DOWN;
             event.key.scancode = SDL_SCANCODE_RETURN;
-            const A first = states[index] == S::MainMenu ? A::Start : states[index] == S::Playing ? A::None :
+            const A first = states[index] == S::MainMenu ? A::Setup : states[index] == S::Playing ? A::None :
                 states[index] == S::Paused ? A::Resume : A::MainMenu;
             check(menu.handleEvent(event) == A::None, "Keyboard confirmation removed");
             for (auto key : {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN}) {
@@ -653,7 +832,7 @@ void testMenus() {
         event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         menu.handleEvent(event);
         event.type = SDL_EVENT_MOUSE_BUTTON_UP;
-        check(menu.handleEvent(event) == A::Start, "Mouse click activation");
+        check(menu.handleEvent(event) == A::Setup, "Start opens round setup");
         auto click = [&](float x, float y) {
             SDL_Event e{};
             e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -666,8 +845,15 @@ void testMenus() {
         check(click(480, 450) == A::Settings, "Main menu settings entry");
         check(click(480, 520) == A::Quit, "Main menu quit");
         zombie::Settings settings;
-        settings.zombieCount = 100;
-        menu.rebuild(S::MainMenu, resources, renderer.get(), settings, true);
+        zombie::RoundSetup setup;
+        setup.zombieCount = 100;
+        using Page = zombie::MenuPage;
+        menu.rebuild(S::MainMenu, resources, renderer.get(), settings, Page::Setup, "", setup);
+        check(click(350, 330) == A::Zombies50 && click(475, 330) == A::Zombies100 &&
+            click(600, 330) == A::Zombies200, "Round setup uses the same three radio options");
+        check(click(480, 434) == A::SeedInput && click(480, 542) == A::Start && click(48, 48) == A::Back,
+            "Round setup provides seed editing, confirmation and back actions");
+        menu.rebuild(S::MainMenu, resources, renderer.get(), settings, Page::Settings);
         SDL_RenderClear(renderer.get());
         menu.draw(renderer.get());
         if (const char* output = SDL_getenv("ZOMBIE_UI_SNAPSHOTS")) {
@@ -675,17 +861,16 @@ void testMenus() {
                 SDL_RenderReadPixels(renderer.get(), nullptr), SDL_DestroySurface);
             check(snapshot && IMG_SavePNG(snapshot.get(), (std::filesystem::u8path(output) / "settings.png").u8string().c_str()), SDL_GetError());
         }
-        check(click(350, 385) == A::Zombies50 && click(475, 385) == A::Zombies100 &&
-            click(600, 385) == A::Zombies200, "Zombie choices");
-        check(click(380, 485) == A::Windowed && click(570, 485) == A::Fullscreen, "Display choices");
+        check(click(380, 376) == A::Windowed && click(570, 376) == A::Fullscreen && click(480, 448) == A::Controls,
+            "Settings contains display and controls actions");
         check(click(48, 48) == A::Back && click(250, 650) == A::None, "Settings return and outside click");
         menu.rebuild(S::Paused, resources, renderer.get(), settings);
         check(click(480, 425) == A::Settings, "Pause menu settings entry");
         check(click(480, 485) == A::MainMenu && click(480, 545) == A::Quit, "Pause menu remaining buttons");
-        menu.rebuild(S::Paused, resources, renderer.get(), settings, true);
-        check(click(350, 385) == A::None && click(475, 385) == A::None &&
-            click(600, 385) == A::None, "Paused zombie choices must be disabled");
-        check(click(380, 485) == A::Windowed && click(570, 485) == A::Fullscreen,
+        menu.rebuild(S::Paused, resources, renderer.get(), settings, Page::Settings);
+        check(click(350, 330) == A::None && click(475, 330) == A::None &&
+            click(600, 330) == A::None, "Paused settings does not have zombie choices");
+        check(click(380, 376) == A::Windowed && click(570, 376) == A::Fullscreen,
             "Paused display choices remain enabled");
         check(click(48, 48) == A::Back, "Paused settings return");
         SDL_RenderClear(renderer.get());
@@ -696,9 +881,9 @@ void testMenus() {
             check(snapshot && IMG_SavePNG(snapshot.get(), (std::filesystem::u8path(output) / "paused-settings.png").u8string().c_str()), SDL_GetError());
         }
         for (S origin : {S::MainMenu, S::Paused}) {
-            menu.rebuild(origin, resources, renderer.get(), settings, true);
-            check(click(380, 570) == A::Controls, "Settings controls entry");
-            menu.rebuild(origin, resources, renderer.get(), settings, true, "", true);
+            menu.rebuild(origin, resources, renderer.get(), settings, Page::Settings);
+            check(click(480, 448) == A::Controls, "Settings controls entry");
+            menu.rebuild(origin, resources, renderer.get(), settings, Page::Controls);
             check(click(48, 48) == A::Back, "Controls back icon");
             check(click(480, 570) == A::None, "Old bottom return button removed");
             check(click(350, 385) == A::None && click(570, 485) == A::None,
@@ -749,11 +934,20 @@ void testMenus() {
                 "Resized uniform mouse coordinates");
             menu.handleEvent(event);
             event.type = SDL_EVENT_MOUSE_BUTTON_UP;
-            check(menu.handleEvent(event) == A::Start, "Uniformly scaled button click");
-            for (int page = 0; page < 6; ++page) {
+            check(menu.handleEvent(event) == A::Setup, "Uniformly scaled button click");
+            for (int page = 0; page < 7; ++page) {
                 const S state = page == 1 ? S::Paused : page == 2 ? S::Victory :
                     page == 3 ? S::Defeat : S::MainMenu;
-                menu.rebuild(state, resources, renderer.get(), settings, page >= 4, "", page == 5);
+                const Page menuPage = page == 4 ? Page::Settings : page == 5 ? Page::Controls :
+                    page == 6 ? Page::Setup : Page::Default;
+                menu.rebuild(state, resources, renderer.get(), settings, menuPage, "", setup);
+                const float offsetX = (layout.width - 960) / 2, offsetY = (layout.height - 720) / 2;
+                if (menuPage == Page::Settings) {
+                    check(click(480 + offsetX, 448 + offsetY) == A::Controls, "Resized settings controls button");
+                } else if (menuPage == Page::Setup) {
+                    check(click(480 + offsetX, 434 + offsetY) == A::SeedInput &&
+                        click(480 + offsetX, 542 + offsetY) == A::Start, "Resized round setup field and button");
+                }
                 SDL_SetRenderDrawColor(renderer.get(), 255, 0, 255, 255);
                 SDL_RenderClear(renderer.get());
                 menu.draw(renderer.get());
@@ -786,15 +980,24 @@ void testGraphics() {
         const auto root = std::filesystem::u8path(SDL_GetBasePath()) / "graphics-fixture";
         std::filesystem::create_directories(root / "images");
         zombie::Resources resources(renderer.get(), root);
-        auto saveImage = [&](int width, int height, const char* name) {
+        zombie::Resources bundledResources(renderer.get());
+        constexpr const char* separateImages[] = {"images/player_parts.png", "images/zombie_portrait.png"};
+        for (const auto* path : separateImages) {
+            std::filesystem::copy_file(bundledResources.root() / path, root / path,
+                std::filesystem::copy_options::overwrite_existing);
+        }
+        auto saveAtlas = [&] {
             std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
-                SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+                SDL_CreateSurface(160, 64, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
             check(surface != nullptr, SDL_GetError());
             SDL_FillSurfaceRect(surface.get(), nullptr, SDL_MapSurfaceRGB(surface.get(), 0, 255, 0));
             SDL_Rect left{0, 0, 16, 32}, right{16, 0, 16, 32};
             SDL_FillSurfaceRect(surface.get(), &left, SDL_MapSurfaceRGB(surface.get(), 255, 0, 0));
             SDL_FillSurfaceRect(surface.get(), &right, SDL_MapSurfaceRGB(surface.get(), 0, 0, 255));
-            check(IMG_SavePNG(surface.get(), (root / "images" / name).u8string().c_str()), SDL_GetError());
+            const SDL_Rect ground{96, 32, 32, 32}, wall{128, 32, 32, 32};
+            SDL_FillSurfaceRect(surface.get(), &ground, SDL_MapSurfaceRGB(surface.get(), 32, 64, 32));
+            SDL_FillSurfaceRect(surface.get(), &wall, SDL_MapSurfaceRGB(surface.get(), 92, 90, 88));
+            check(IMG_SavePNG(surface.get(), (root / "images/atlas.png").u8string().c_str()), SDL_GetError());
         };
         auto pixel = [&](int x, int y, Uint8 red, Uint8 green, Uint8 blue) {
             SDL_Rect area{x, y, 1, 1};
@@ -805,13 +1008,9 @@ void testGraphics() {
             check(SDL_ReadSurfacePixel(surface.get(), 0, 0, &r, &g, &b, &a), SDL_GetError());
             check(r == red && g == green && b == blue, "Unexpected rendered pixel");
         };
-        saveImage(32, 32, "player.png");
+        saveAtlas();
         zombie::GameGraphics graphics;
-        graphics.load(resources, renderer.get());
-        check(graphics.sprite(zombie::SpriteId::player).texture != nullptr, "Separate PNG loading");
-        check(graphics.sprite(zombie::SpriteId::health).texture == nullptr, "Missing asset handling");
-        saveImage(160, 64, "atlas.png");
-        graphics.load(resources, renderer.get());
+        graphics.load(resources);
         const SDL_FRect destination{0, 0, 32, 32};
         graphics.sprite(zombie::actorSprite(zombie::ActorType::player, zombie::VisualState::normal))
             .draw(renderer.get(), destination, 90);
@@ -822,7 +1021,19 @@ void testGraphics() {
         pixel(16, 16, 0, 255, 0);
         check(graphics.sprite(zombie::actorSprite(zombie::ActorType::zombie, zombie::VisualState::dead))
             .source.y == 32, "Death state selects second row");
-        zombie::Resources bundledResources(renderer.get());
+        zombie::Camera camera;
+        const zombie::arena::Layout layout(42);
+        camera.follow({zombie::arena::bounds.x, zombie::arena::bounds.y + 32}, 64, 64);
+        check(SDL_SetRenderDrawColor(renderer.get(), 24, 28, 34, 255) && SDL_RenderClear(renderer.get()), SDL_GetError());
+        graphics.drawArena(renderer.get(), camera, {64, 64}, layout);
+        pixel(16, 32, 24, 28, 34);
+        pixel(32, 32, 151, 142, 111);
+        pixel(48, 32, 32, 64, 32);
+        const auto& firstWall = layout.walls().front();
+        camera.follow({firstWall.x, firstWall.y + 32}, 64, 64);
+        graphics.drawArena(renderer.get(), camera, {64, 64}, layout);
+        pixel(16, 32, 32, 64, 32);
+        pixel(48, 32, 92, 90, 88);
         zombie::TextLabel label;
         auto* font = bundledResources.font("images/ui.ttf", 18);
         check(font == bundledResources.font("images/ui.ttf", 18), "Font cache");
@@ -831,7 +1042,7 @@ void testGraphics() {
         label.draw(renderer.get(), 0, 32);
         label.set(renderer.get(), font, "");
         check(label.width() == 0 && label.height() == 0, "Clear text");
-        std::filesystem::remove(root / "images/player.png");
+        for (const auto* path : separateImages) { std::filesystem::remove(root / path); }
         std::filesystem::remove(root / "images/atlas.png");
         std::filesystem::remove(root / "images");
         std::filesystem::remove(root);
@@ -849,9 +1060,14 @@ int main() {
         testActors();
         testCamera();
         testPlayerControls();
-        testRelativeMovement();
-        testPlayerAnimation();
-        testPlayerLayers();
+        testArenaCollision();
+        testArenaSeeds();
+        for (const std::uint32_t seed : {0u, 42u, 43u, std::numeric_limits<std::uint32_t>::max()}) {
+            testArenaConnectivity(zombie::arena::Layout(seed));
+        }
+        testMovementIndependentOfAim();
+        testWeaponModel();
+        testActorDrawing();
         testInput();
         std::cout << "Input passed" << std::endl;
         testResources();

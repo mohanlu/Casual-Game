@@ -13,11 +13,12 @@ void centered(const TextLabel& label, SDL_Renderer* renderer, float y, float wid
 }
 
 void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer,
-    const Settings& settings, bool settingsOpen, const char* status, bool controlsOpen) {
+    const Settings& settings, MenuPage page, const char* status, const RoundSetup& setup) {
     const float targetWidth = width_, targetHeight = height_;
     width_ = 960; height_ = 720;
-    settingsOpen_ = settingsOpen;
-    controlsOpen_ = settingsOpen && controlsOpen;
+    page_ = page;
+    seedFocused_ = setup.seedFocused;
+    seedSelected_ = setup.seedSelected;
     controlKeys_.clear();
     controlDescriptions_.clear();
     state_ = state;
@@ -37,8 +38,9 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
     case GameState::Defeat: title = "DEFEAT"; subtitle = "本局结束"; break;
     default: break;
     }
-    if (settingsOpen_) { title = "设置"; }
-    if (controlsOpen_) { title = "键位说明"; subtitle = ""; }
+    if (page_ == MenuPage::Setup) { title = "开局配置"; subtitle = ""; }
+    if (page_ == MenuPage::Settings) { title = "设置"; subtitle = ""; }
+    if (page_ == MenuPage::Controls) { title = "键位说明"; subtitle = ""; }
     eyebrow_.set(renderer, small, "生存行动  /  DEMO 01", accent);
     title_.set(renderer, large, title, accent);
     subtitle_.set(renderer, regular, subtitle, {186, 194, 187, 255});
@@ -51,7 +53,19 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
         button.label.set(renderer, regular, text);
         buttons_.push_back(std::move(button));
     };
-    if (controlsOpen_) {
+    auto addBack = [&] {
+        add("", MenuAction::Back);
+        buttons_.back().rectangle = {24, 24, 48, 48};
+        buttons_.back().icon = resources.texture("images/back.png");
+    };
+    auto option = [&](const char* text, MenuAction action, SDL_FRect rect, bool checked) {
+        add(text, action);
+        auto& button = buttons_.back();
+        button.rectangle = rect;
+        button.option = true;
+        button.checked = checked;
+    };
+    if (page_ == MenuPage::Controls) {
         auto binding = [&](const char* key, const char* description) {
             TextLabel keyLabel, descriptionLabel;
             keyLabel.set(renderer, small, key, {210, 192, 128, 255});
@@ -62,46 +76,48 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
         binding("Esc / 空格 / P", "暂停 / 继续游戏");
         binding("鼠标左键（按住）", "点击/单发射击(连发)");
         binding("Esc", "返回上一级");
-        binding("W", "朝鼠标方向前进");
-        binding("S", "相对朝向后退");
-        binding("A", "相对朝向左侧移");
-        binding("D", "相对朝向右侧移");
-        binding("鼠标移动", "瞄准");
-        add("", MenuAction::Back);
-        buttons_.back().rectangle = {24, 24, 48, 48};
-        buttons_.back().icon = resources.texture("images/back.png");
+        binding("W", "向上");
+        binding("S", "向下");
+        binding("A", "向左");
+        binding("D", "向右");
+        binding("鼠标移动", "转身瞄准");
+        addBack();
         setSize(targetWidth, targetHeight);
         return;
     }
-    if (settingsOpen_) {
-        const bool canChangeZombies = state == GameState::MainMenu;
-        zombieLabel_.set(renderer, regular, canChangeZombies ? "僵尸数量" : "僵尸数量（本局已锁定）", {210, 192, 128, 255});
-        displayLabel_.set(renderer, regular, "显示设置", {210, 192, 128, 255});
+    if (page_ == MenuPage::Setup) {
+        sectionLabel_.set(renderer, regular, "僵尸数量", accent);
+        seedLabel_.set(renderer, regular, "地图种子", accent);
+        status_.set(renderer, small, *status ? status : "留空使用 0 · 相同种子生成相同地图",
+            *status ? SDL_Color{221, 140, 127, 255} : SDL_Color{186, 194, 187, 255});
+        option("50", MenuAction::Zombies50, {300, 306, 112, 48}, setup.zombieCount == 50);
+        option("100", MenuAction::Zombies100, {424, 306, 112, 48}, setup.zombieCount == 100);
+        option("200", MenuAction::Zombies200, {548, 306, 112, 48}, setup.zombieCount == 200);
+        const bool seedPlaceholder = setup.seedText.empty() && !setup.seedFocused;
+        add(seedPlaceholder ? "0" : setup.seedText.c_str(), MenuAction::SeedInput);
+        buttons_.back().rectangle = {300, 410, 360, 48};
+        if (seedPlaceholder) {
+            buttons_.back().label.set(renderer, regular, "0", {139, 150, 145, 255});
+        }
+        add("进入游戏", MenuAction::Start);
+        buttons_.back().rectangle = {300, 514, 360, 56};
+        addBack();
+        setSize(targetWidth, targetHeight);
+        return;
+    }
+    if (page_ == MenuPage::Settings) {
+        sectionLabel_.set(renderer, regular, "显示模式", accent);
         status_.set(renderer, small, status, {221, 192, 128, 255});
-        auto option = [&](const char* text, MenuAction action, SDL_FRect rect, bool checked, bool enabled = true) {
-            add(text, action);
-            auto& button = buttons_.back();
-            button.rectangle = rect;
-            button.option = true;
-            button.checked = checked;
-            button.enabled = enabled;
-            if (!enabled) { button.label.set(renderer, regular, text, {108, 118, 115, 255}); }
-        };
-        option("50", MenuAction::Zombies50, {300, 362, 112, 48}, settings.zombieCount == 50, canChangeZombies);
-        option("100", MenuAction::Zombies100, {424, 362, 112, 48}, settings.zombieCount == 100, canChangeZombies);
-        option("200", MenuAction::Zombies200, {548, 362, 112, 48}, settings.zombieCount == 200, canChangeZombies);
-        option("小窗", MenuAction::Windowed, {300, 462, 174, 48}, !settings.fullscreen);
-        option("全屏", MenuAction::Fullscreen, {486, 462, 174, 48}, settings.fullscreen);
+        option("小窗", MenuAction::Windowed, {300, 352, 174, 48}, !settings.fullscreen);
+        option("全屏", MenuAction::Fullscreen, {486, 352, 174, 48}, settings.fullscreen);
         add("键位", MenuAction::Controls);
-        buttons_.back().rectangle = {306, 548, 348, 48};
-        add("", MenuAction::Back);
-        buttons_.back().rectangle = {24, 24, 48, 48};
-        buttons_.back().icon = resources.texture("images/back.png");
+        buttons_.back().rectangle = {300, 424, 360, 48};
+        addBack();
         setSize(targetWidth, targetHeight);
         return;
     }
     if (state == GameState::MainMenu) {
-        add("开始游戏", MenuAction::Start);
+        add("开始游戏", MenuAction::Setup);
         add("设置", MenuAction::Settings);
     }
     if (state == GameState::Paused) {
@@ -132,7 +148,6 @@ void Menu::setSize(float width, float height) {
 
 int Menu::hit(float x, float y) const {
     for (size_t i = 0; i < buttons_.size(); ++i) {
-        if (!buttons_[i].enabled) { continue; }
         const auto& r = buttons_[i].rectangle;
         if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) { return static_cast<int>(i); }
     }
@@ -158,7 +173,7 @@ MenuAction Menu::handleEvent(const SDL_Event& event) {
 
 void Menu::draw(SDL_Renderer* renderer) const {
     const float offsetX = (width_ - 960) / 2, offsetY = (height_ - 720) / 2;
-    if (state_ == GameState::Playing && !settingsOpen_) {
+    if (state_ == GameState::Playing && page_ == MenuPage::Default) {
         fill(renderer, {0, 0, width_, 125}, {12, 19, 21, 235});
         centered(title_, renderer, 18, width_, 0);
         centered(subtitle_, renderer, 83, width_, 0);
@@ -168,19 +183,24 @@ void Menu::draw(SDL_Renderer* renderer) const {
     }
     // 所有菜单直接覆盖整个逻辑画面，不透出地面或保留浮层边框。
     fill(renderer, {0, 0, width_, height_}, {19, 29, 31, 255});
-    centered(eyebrow_, renderer, 173, width_, offsetY);
-    centered(title_, renderer, 220, width_, offsetY);
+    if (page_ == MenuPage::Default || page_ == MenuPage::Controls) {
+        centered(eyebrow_, renderer, 173, width_, offsetY);
+    }
+    centered(title_, renderer, page_ == MenuPage::Setup ? 168 : 220, width_, offsetY);
     centered(subtitle_, renderer, 294, width_, offsetY);
-    if (controlsOpen_) {
+    if (page_ == MenuPage::Controls) {
         for (size_t i = 0; i < controlKeys_.size(); ++i) {
             const float y = 322 + static_cast<float>(i) * 34;
             controlKeys_[i].draw(renderer, 270 + offsetX, y + offsetY);
             controlDescriptions_[i].draw(renderer, 450 + offsetX, y + offsetY);
         }
-    } else if (settingsOpen_) {
-        zombieLabel_.draw(renderer, 300 + offsetX, 327 + offsetY);
-        displayLabel_.draw(renderer, 300 + offsetX, 427 + offsetY);
-        centered(status_, renderer, 516, width_, offsetY);
+    } else if (page_ == MenuPage::Settings) {
+        centered(sectionLabel_, renderer, 310, width_, offsetY);
+        centered(status_, renderer, 485, width_, offsetY);
+    } else if (page_ == MenuPage::Setup) {
+        sectionLabel_.draw(renderer, 300 + offsetX, 270 + offsetY);
+        seedLabel_.draw(renderer, 300 + offsetX, 374 + offsetY);
+        centered(status_, renderer, 468, width_, offsetY);
     }
     for (size_t i = 0; i < buttons_.size(); ++i) {
         const auto& b = buttons_[i];
@@ -195,15 +215,28 @@ void Menu::draw(SDL_Renderer* renderer) const {
             }
             continue;
         }
-        fill(renderer, b.rectangle, !b.enabled ? SDL_Color{27, 36, 37, 255} :
-            selected ? SDL_Color{73, 83, 66, 255} : SDL_Color{35, 46, 47, 255});
+        if (b.action == MenuAction::SeedInput) {
+            const auto r = b.rectangle;
+            const SDL_Color edge = seedFocused_ ? SDL_Color{221, 201, 136, 255} : SDL_Color{80, 94, 91, 255};
+            fill(renderer, r, edge);
+            fill(renderer, {r.x + 1, r.y + 1, r.w - 2, r.h - 2}, {25, 36, 38, 255});
+            const float x = r.x + 13, y = r.y + (r.h - b.label.height()) / 2;
+            if (seedSelected_) { fill(renderer, {x, y, b.label.width(), b.label.height()}, {73, 83, 66, 255}); }
+            b.label.draw(renderer, x, y);
+            if (seedFocused_ && !seedSelected_) {
+                fill(renderer, {x + b.label.width() + 2, r.y + 13, 2, r.h - 26}, edge);
+            }
+            continue;
+        }
+        SDL_Color buttonColor = selected ? SDL_Color{73, 83, 66, 255} : SDL_Color{35, 46, 47, 255};
+        if (b.action == MenuAction::Start && !selected) { buttonColor = {55, 68, 57, 255}; }
+        fill(renderer, b.rectangle, buttonColor);
         if (selected) { fill(renderer, {b.rectangle.x, b.rectangle.y, 4, b.rectangle.h}, {221, 201, 136, 255}); }
         if (b.option) {
             const SDL_FRect box{b.rectangle.x + 12, b.rectangle.y + 14, 20, 20};
-            fill(renderer, box, b.enabled ? SDL_Color{162, 170, 155, 255} : SDL_Color{83, 93, 90, 255});
+            fill(renderer, box, {162, 170, 155, 255});
             fill(renderer, {box.x + 2, box.y + 2, 16, 16}, {19, 29, 31, 255});
-            if (b.checked) { fill(renderer, {box.x + 5, box.y + 5, 10, 10},
-                b.enabled ? SDL_Color{221, 201, 136, 255} : SDL_Color{108, 118, 115, 255}); }
+            if (b.checked) { fill(renderer, {box.x + 5, box.y + 5, 10, 10}, {221, 201, 136, 255}); }
         }
         b.label.draw(renderer, b.rectangle.x + (b.rectangle.w - b.label.width()) / 2 + (b.option ? 14 : 0),
             b.rectangle.y + (b.rectangle.h - b.label.height()) / 2);

@@ -5,7 +5,8 @@ param(
     [switch]$Run,
     [switch]$Test,
     [string]$VcpkgRoot = 'D:\vcpkg',
-    [string]$CompilerRoot = 'C:\msys64\ucrt64'
+    [string]$CompilerRoot = 'C:\msys64\ucrt64',
+    [Nullable[uint32]]$Seed
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,7 +51,9 @@ try {
             }
             Push-Location (Split-Path $executable)
             try {
-                & $executable
+                $gameArguments = @()
+                if ($null -ne $Seed) { $gameArguments = @('--seed', $Seed.ToString()) }
+                & $executable @gameArguments
                 if ($LASTEXITCODE -ne 0) { throw "Game exited with code $LASTEXITCODE" }
             } finally { Pop-Location }
         }

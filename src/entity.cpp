@@ -1,24 +1,39 @@
 #include "zombie/entity.h"
-#include "zombie/entity_move.h"
+#include "zombie/arena.h"
+#include <algorithm>
 #include <cmath>
 
 namespace zombie {
 
-Entity::Entity(SDL_FPoint position, float moveSpeed)
-    : position_(position), moveSpeed_(moveSpeed) {}
+Entity::Entity(SDL_FPoint position, float moveSpeed, float sideLength)
+    : position_(position), sideLength_(sideLength), moveSpeed_(moveSpeed) {}
 
-void Entity::setMoveDirection(SDL_FPoint direction) { EntityMove::setDirection(*this, direction); }
-
-SDL_FPoint Entity::footOffset(bool left) const { return EntityMove::legPose(*this, left).foot; }
-
-SDL_FPoint Entity::localToWorld(SDL_FPoint local) const {
-    const double angle = angle_ * (3.14159265358979323846 / 180);
-    return {position_.x + static_cast<float>(local.x * std::cos(angle) - local.y * std::sin(angle)),
-        position_.y + static_cast<float>(local.x * std::sin(angle) + local.y * std::cos(angle))};
+void Entity::setMoveDirection(SDL_FPoint direction) {
+    const float length = std::hypot(direction.x, direction.y);
+    setVelocity(length > 0 ? SDL_FPoint{direction.x / length * moveSpeed_, direction.y / length * moveSpeed_}
+        : SDL_FPoint{});
 }
 
-void Entity::takeDamage(int /*damage*/) {
-    // TODO: 处理扣血、受伤反馈和死亡。
+void Entity::update(double deltaTime, const arena::Layout& layout) {
+    if (health_ == 0) { return; }
+    hurtTimeRemaining_ = std::max(0.0, hurtTimeRemaining_ - deltaTime);
+    const auto seconds = static_cast<float>(deltaTime);
+    position_ = layout.move(position_, size(), {velocity_.x * seconds, velocity_.y * seconds});
+}
+
+void Entity::takeDamage(int damage) {
+    if (damage <= 0 || health_ == 0) { return; }
+    health_ = std::max(0, health_ - damage);
+    if (health_ == 0) {
+        velocity_ = {};
+    } else {
+        hurtTimeRemaining_ = 0.18;
+    }
+}
+
+VisualState Entity::visualState() const {
+    if (health_ == 0) { return VisualState::dead; }
+    return hurtTimeRemaining_ > 0 ? VisualState::hurt : VisualState::normal;
 }
 
 } // namespace zombie

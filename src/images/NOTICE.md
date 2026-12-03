@@ -4,9 +4,11 @@
 
 ## 图片
 
-`player_parts.png` 为 2026-12-01 通过 OpenAI 内置 image_gen 参考旧玩家生成的透明分层部件图，包含无枪上半身、单腿及独立步枪；源选区和生成提示词见项目 `docs/ASSETS.md`。正常玩家的腿部位移由程序驱动，枪械外观独立配置。
+`player_parts.png` 为 2026-12-01 通过 OpenAI 内置 image_gen 参考旧玩家生成的透明分层部件图。游戏读取上半身与步枪选区，生成提示词见项目 `docs/ASSETS.md`。
 
-`player.png`、`player_hurt.png`、`player_dead.png`、`zombie.png`、`zombie_hurt.png`、`zombie_dead.png`、`ammo.png`、`health.png`、`ground.png`、`wall.png` 为本项目按用户要求通过 OpenAI 内置 image_gen 生成的素材，随后缩放为 32×32；`atlas.png` 由这些图片拼装而成。生成记录在项目的 `docs/imagegen-prompts.json`。
+`zombie_portrait.png` 为 2026-12-03 通过 OpenAI 内置 ImageGen 生成的原创方形像素头像。生成提示词见项目 `docs/ASSETS.md`。
+
+`atlas.png` 由 OpenAI 内置 image_gen 生成的角色状态、物品、地面和墙体素材拼成，每格 32×32。生成记录在项目的 `docs/imagegen-prompts.json`。
 
 `back.png` 为 2026-11-28 通过 OpenAI 内置 image_gen 生成的透明背景回弯返回箭头，用于键位页左上角；原始 PNG 保留透明通道，运行时缩放及着色。生成提示词见 `docs/back-icon-prompt.json`。
 

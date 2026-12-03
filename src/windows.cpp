@@ -1,6 +1,6 @@
 #include "zombie/windows.h"
 #include "zombie/viewport.h"
-#include <cmath>
+#include <algorithm>
 #include <stdexcept>
 
 namespace zombie {
@@ -19,9 +19,10 @@ void Windows::initialize() {
     require(TTF_Init(), "TTF_Init");
     ttfInitialized_ = true;
     settings_ = {};
-    settingsOpen_ = false;
-    controlsOpen_ = false;
-    settingsStatus_.clear();
+    page_ = MenuPage::Default;
+    setup_ = {};
+    if (launchSeed_) { setup_.seedText = std::to_string(*launchSeed_); }
+    menuStatus_.clear();
     char* preferences = SDL_GetPrefPath("ZombieGame", "ZombieGame");
     settingsPath_ = preferences ? std::filesystem::u8path(preferences) / "settings.ini" : std::filesystem::path{};
     SDL_free(preferences);
@@ -42,8 +43,7 @@ void Windows::initialize() {
     require(SDL_SetRenderDrawBlendMode(renderer_.get(), SDL_BLENDMODE_BLEND), "UI blending");
     resources_ = std::make_unique<Resources>(renderer_.get());
     graphics_ = std::make_unique<GameGraphics>();
-    graphics_->load(*resources_, renderer_.get());
-    entityMove_ = std::make_unique<EntityMove>(*resources_);
+    graphics_->load(*resources_);
     flow_ = GameFlow{};
     menu_ = std::make_unique<Menu>();
     refreshState();
@@ -100,8 +100,12 @@ void Windows::handleEvent(const SDL_Event& event) {
     default: break;
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) { menu_->handleEvent(event); }
+    if ((!focused_ || minimized_) && setup_.seedFocused) {
+        setSeedFocus(false);
+        refreshState();
+    }
     if (!running_ || !focused_ || minimized_) { return; }
-    if (flow_.state() != GameState::Playing || settingsOpen_) {
+    if (flow_.state() != GameState::Playing) {
         handleMenuEvent(event);
         return; // 消费菜单事件，阻止传入游戏分支。
     }
@@ -109,10 +113,12 @@ void Windows::handleEvent(const SDL_Event& event) {
 }
 
 void Windows::handleMenuEvent(const SDL_Event& event) {
-    if (settingsOpen_) {
+    if (page_ != MenuPage::Default) {
         if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.scancode == SDL_SCANCODE_ESCAPE) {
             applyAction(MenuAction::Back);
-        } else { applyAction(menu_->handleEvent(event)); }
+        } else if (page_ != MenuPage::Setup || !handleSetupInput(event)) {
+            applyAction(menu_->handleEvent(event));
+        }
         return;
     }
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && flow_.state() == GameState::Paused &&
@@ -122,6 +128,60 @@ void Windows::handleMenuEvent(const SDL_Event& event) {
         return;
     }
     applyAction(menu_->handleEvent(event));
+}
+
+void Windows::setSeedFocus(bool focused) {
+    if (setup_.seedFocused == focused) { return; }
+    require(focused ? SDL_StartTextInput(window_.get()) : SDL_StopTextInput(window_.get()), "Seed text input");
+    setup_.seedFocused = focused;
+    setup_.seedSelected = false;
+}
+
+void Windows::editSeed(std::string_view digits) {
+    auto seed = setup_.seedSelected ? std::string{} : setup_.seedText;
+    if (digits.size() <= 10 - seed.size() && digits.find_first_not_of("0123456789") == std::string_view::npos) {
+        seed.append(digits);
+        setup_.seedText = std::move(seed);
+        setup_.seedSelected = false;
+        menuStatus_.clear();
+    } else {
+        menuStatus_ = "请输入 0 到 4294967295 的整数";
+    }
+    refreshState();
+}
+
+bool Windows::handleSetupInput(const SDL_Event& event) {
+    if (event.type == SDL_EVENT_TEXT_INPUT && setup_.seedFocused) {
+        editSeed(event.text.text);
+        return true;
+    }
+    if (event.type != SDL_EVENT_KEY_DOWN) { return false; }
+    const auto key = event.key.scancode;
+    if (!event.key.repeat && (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER)) {
+        applyAction(MenuAction::Start);
+        return true;
+    }
+    if (!setup_.seedFocused) { return false; }
+    if ((event.key.mod & SDL_KMOD_CTRL) && key == SDL_SCANCODE_A) {
+        setup_.seedSelected = !setup_.seedText.empty();
+    } else if ((event.key.mod & SDL_KMOD_CTRL) && key == SDL_SCANCODE_V && !event.key.repeat) {
+        char* digits = SDL_GetClipboardText();
+        if (digits) {
+            const std::string text(digits);
+            SDL_free(digits);
+            if (!text.empty()) { editSeed(text); }
+        }
+        return true;
+    } else if (key == SDL_SCANCODE_BACKSPACE || key == SDL_SCANCODE_DELETE) {
+        if (setup_.seedSelected) { setup_.seedText.clear(); }
+        else if (!setup_.seedText.empty() && key == SDL_SCANCODE_BACKSPACE) { setup_.seedText.pop_back(); }
+        setup_.seedSelected = false;
+        menuStatus_.clear();
+    } else {
+        return false;
+    }
+    refreshState();
+    return true;
 }
 
 void Windows::handleGameEvent(const SDL_Event& event) {
@@ -152,7 +212,10 @@ void Windows::update(double deltaTime) {
     if (flow_.state() != GameState::Playing) { return; }
     flow_.update(deltaTime);
     if (player_) {
-        // 先用当前镜头换算鼠标朝向，同一步内按最新朝向决定前进和侧移。
+        player_->setMoveDirection(input_.movementDirection());
+        player_->update(deltaTime, arena_);
+
+        // 用移动后的镜头换算人物朝向。
         updateViewport();
         camera_.follow(player_->position(), viewWidth_, viewHeight_);
         float windowX = 0, windowY = 0;
@@ -161,11 +224,8 @@ void Windows::update(double deltaTime) {
         require(SDL_RenderCoordinatesFromWindow(renderer_.get(), windowX, windowY, &mouse.x, &mouse.y),
             "Aim coordinates");
         player_->aimAt(camera_.screenToWorld(mouse));
-        player_->setRelativeMoveDirection(input_.movementDirection());
-        player_->update(deltaTime);
-        camera_.follow(player_->position(), viewWidth_, viewHeight_);
     }
-    // TODO: 接入碰撞、僵尸和补给更新；胜败调用 finishGame()。
+    // TODO: 接入僵尸和补给更新；胜败调用 finishGame()。
 }
 
 void Windows::updateViewport() {
@@ -181,23 +241,9 @@ void Windows::render() {
     if (flow_.state() == GameState::Playing) {
         // 每帧使用最新玩家位置及可视尺寸，窗口缩放后仍保持玩家居中。
         if (player_) { camera_.follow(player_->position(), viewWidth_, viewHeight_); }
-        const auto origin = camera_.position();
-        // 地面锚定世界网格；向下取整使负坐标处也能铺满可视区域。
-        const float firstX = std::floor(origin.x / 64) * 64;
-        const float firstY = std::floor(origin.y / 64) * 64;
-        for (float y = firstY; y < origin.y + viewHeight_; y += 64) {
-            for (float x = firstX; x < origin.x + viewWidth_; x += 64) {
-                graphics_->sprite(SpriteId::ground).draw(renderer_.get(),
-                    camera_.worldToScreen({x, y, 64, 64}));
-            }
-        }
+        graphics_->drawArena(renderer_.get(), camera_, {viewWidth_, viewHeight_}, arena_);
         if (player_) {
-            if (player_->visualState() == VisualState::normal) {
-                entityMove_->draw(renderer_.get(), *resources_, *player_, camera_, &player_->weaponModel());
-            } else {
-                graphics_->sprite(player_->spriteId()).draw(renderer_.get(),
-                    camera_.worldToScreen(player_->collisionBounds()), player_->angle());
-            }
+            graphics_->drawPlayer(renderer_.get(), *resources_, camera_, *player_);
         }
     }
     menu_->draw(renderer_.get());
@@ -207,7 +253,6 @@ void Windows::render() {
 void Windows::shutdown() {
     running_ = false;
     player_.reset();
-    entityMove_.reset();
     menu_.reset();
     graphics_.reset();
     resources_.reset();
@@ -227,46 +272,72 @@ void Windows::resetGameInput() {
 void Windows::refreshState() {
     resetGameInput();
     menu_->setSize(viewWidth_, viewHeight_);
-    menu_->rebuild(flow_.state(), *resources_, renderer_.get(), settings_, settingsOpen_, settingsStatus_.c_str(), controlsOpen_);
+    menu_->rebuild(flow_.state(), *resources_, renderer_.get(), settings_, page_, menuStatus_.c_str(), setup_);
 }
 
 void Windows::applyAction(MenuAction action) {
     bool changed = false;
     switch (action) {
-    case MenuAction::Start:
-        changed = flow_.startGame(settings_.zombieCount);
+    case MenuAction::Setup:
+        page_ = MenuPage::Setup;
+        menuStatus_.clear();
+        changed = true;
+        break;
+    case MenuAction::Start: {
+        if (page_ != MenuPage::Setup) { break; }
+        const auto seed = setup_.seedText.empty() ? std::optional<std::uint32_t>{0} : arena::parseSeed(setup_.seedText);
+        if (!seed) {
+            menuStatus_ = "请输入 0 到 4294967295 的整数";
+            setSeedFocus(true);
+            changed = true;
+            break;
+        }
+        changed = flow_.startGame(setup_.zombieCount);
         if (changed) {
+            setSeedFocus(false);
+            page_ = MenuPage::Default;
+            menuStatus_.clear();
+            arena_ = arena::Layout(*seed);
+            const auto seedLabel = "Seed: " + std::to_string(*seed);
+            const auto title = "Zombie Game - " + seedLabel;
+            require(SDL_SetWindowTitle(window_.get(), title.c_str()), "Map seed title");
+            SDL_Log("%s", seedLabel.c_str());
             player_ = std::make_unique<Player>();
             clock_.startNewGame();
         }
         break;
+    }
     case MenuAction::Resume: changed = flow_.resume(); break;
     case MenuAction::MainMenu:
         changed = flow_.returnToMainMenu();
         if (changed) { player_.reset(); }
         break;
     case MenuAction::Settings:
-        settingsOpen_ = true;
-        controlsOpen_ = false;
-        settingsStatus_.clear();
+        page_ = MenuPage::Settings;
+        menuStatus_.clear();
         changed = true;
         break;
     case MenuAction::Controls:
-        if (settingsOpen_) { controlsOpen_ = true; changed = true; }
+        if (page_ == MenuPage::Settings) { page_ = MenuPage::Controls; changed = true; }
         break;
     case MenuAction::Back:
-        if (controlsOpen_) { controlsOpen_ = false; }
-        else { settingsOpen_ = false; }
+        if (page_ == MenuPage::Controls) { page_ = MenuPage::Settings; }
+        else {
+            setSeedFocus(false);
+            page_ = MenuPage::Default;
+            menuStatus_.clear();
+        }
         changed = true;
         break;
     case MenuAction::Zombies50:
     case MenuAction::Zombies100:
     case MenuAction::Zombies200:
-        if (settingsOpen_ && !controlsOpen_ && flow_.state() == GameState::MainMenu) {
-            settings_.zombieCount = action == MenuAction::Zombies50 ? 50 : action == MenuAction::Zombies100 ? 100 : 200;
+        if (page_ == MenuPage::Setup) {
+            setup_.zombieCount = action == MenuAction::Zombies50 ? 50 : action == MenuAction::Zombies100 ? 100 : 200;
             changed = true;
         }
         break;
+    case MenuAction::SeedInput: setSeedFocus(true); changed = true; break;
     case MenuAction::Windowed: changeDisplay(false); changed = true; break;
     case MenuAction::Fullscreen: changeDisplay(true); changed = true; break;
     case MenuAction::Quit: running_ = false; break;
@@ -279,11 +350,11 @@ void Windows::changeDisplay(bool fullscreen) {
     if (!SDL_SetWindowFullscreen(window_.get(), fullscreen) || !SDL_SyncWindow(window_.get()) ||
         ((SDL_GetWindowFlags(window_.get()) & SDL_WINDOW_FULLSCREEN) != 0) != fullscreen) {
         settings_.fullscreen = (SDL_GetWindowFlags(window_.get()) & SDL_WINDOW_FULLSCREEN) != 0;
-        settingsStatus_ = "显示模式切换失败，请重试";
+        menuStatus_ = "显示模式切换失败，请重试";
         return;
     }
     settings_.fullscreen = fullscreen;
-    settingsStatus_ = settings_.saveDisplay(settingsPath_) ? "显示设置已保存" : "保存失败，下次启动可能无法恢复";
+    menuStatus_ = settings_.saveDisplay(settingsPath_) ? "显示设置已保存" : "保存失败，下次启动可能无法恢复";
 }
 
 bool Windows::finishGame(bool won) {
