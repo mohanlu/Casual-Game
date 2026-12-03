@@ -1,4 +1,8 @@
 #include "zombie/graphics.h"
+#include "zombie/arena.h"
+#include "zombie/camera.h"
+#include "zombie/player.h"
+#include "zombie/zombie.h"
 #include <cmath>
 #include <stdexcept>
 
@@ -7,10 +11,18 @@ namespace {
 void require(bool ok, const char* operation) {
     if (!ok) { throw std::runtime_error(std::string(operation) + ": " + SDL_GetError()); }
 }
-constexpr std::array<const char*, 10> names = {
-    "player.png", "player_hurt.png", "player_dead.png", "zombie.png", "zombie_hurt.png",
-    "zombie_dead.png", "ammo.png", "health.png", "ground.png", "wall.png"
-};
+
+Sprite loadSprite(Resources& resources, const std::string& path, SDL_FRect source = {}) {
+    auto* texture = resources.texture(path);
+    float width, height;
+    require(SDL_GetTextureSize(texture, &width, &height), "Sprite texture size");
+    require(SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST), "Sprite scale mode");
+    if (source.w == 0 && source.h == 0) { source = {0, 0, width, height}; }
+    if (source.x + source.w > width || source.y + source.h > height) {
+        throw std::runtime_error("Sprite source exceeds image: " + path);
+    }
+    return {texture, source};
+}
 }
 
 SpriteId actorSprite(ActorType actor, VisualState state) {
@@ -59,50 +71,86 @@ void TextLabel::draw(SDL_Renderer* renderer, float x, float y) const {
     require(SDL_RenderTexture(renderer, texture_.get(), nullptr, &destination), "Draw text");
 }
 
-void GameGraphics::load(Resources& resources, SDL_Renderer* renderer) {
-    sprites_ = {};
-    title_.set(renderer, nullptr, "");
-    const bool atlasExists = std::filesystem::exists(resources.root() / "images/atlas.png");
-    SDL_Texture* atlas = atlasExists ? resources.texture("images/atlas.png") : nullptr;
-    if (atlas) {
-        float width, height;
-        require(SDL_GetTextureSize(atlas, &width, &height), "Read atlas size");
-        if (width != 160 || height != 64) {
-            throw std::runtime_error("images/atlas.png must be 160x64 (5 columns x 2 rows of 32x32)");
-        }
-        require(SDL_SetTextureScaleMode(atlas, SDL_SCALEMODE_NEAREST), "Atlas scale mode");
+void GameGraphics::load(Resources& resources) {
+    const auto atlas = loadSprite(resources, "images/atlas.png");
+    if (atlas.source.w != 160 || atlas.source.h != 64) {
+        throw std::runtime_error("images/atlas.png must be 160x64 (5 columns x 2 rows of 32x32)");
     }
-    int missing = 0;
-    for (size_t i = 0; i < names.size(); ++i) {
-        auto& sprite = sprites_[i];
-        if (atlas) {
-            sprite.texture = atlas;
-            sprite.source = {static_cast<float>((i % 5) * 32), static_cast<float>((i / 5) * 32), 32, 32};
-        } else {
-            const std::string path = std::string("images/") + names[i];
-            if (!std::filesystem::exists(resources.root() / path)) { ++missing; continue; }
-            sprite.texture = resources.texture(path);
-            float width, height;
-            require(SDL_GetTextureSize(sprite.texture, &width, &height), "Read sprite size");
-            if (width != 32 || height != 32) { throw std::runtime_error(path + " must be 32x32"); }
-            require(SDL_SetTextureScaleMode(sprite.texture, SDL_SCALEMODE_NEAREST), "Sprite scale mode");
-        }
+    for (size_t i = 0; i < sprites_.size(); ++i) {
+        sprites_[i] = {atlas.texture, {static_cast<float>((i % 5) * 32), static_cast<float>((i / 5) * 32), 32, 32}};
     }
-    if (missing) { SDL_Log("Assets: %d sprite files pending in src/images (see docs/ASSETS.md)", missing); }
-    if (std::filesystem::exists(resources.root() / "images/ui.ttf")) {
-        title_.set(renderer, resources.font("images/ui.ttf", 24), "素材预览 / ASSET PREVIEW");
-    } else { SDL_Log("Assets: ui.ttf pending in src/images"); }
+    playerTorso_ = loadSprite(resources, "images/player_parts.png", {166, 172, 346, 303});
+    zombiePortrait_ = loadSprite(resources, "images/zombie_portrait.png");
+    if (zombiePortrait_.source.w != zombiePortrait_.source.h) {
+        throw std::runtime_error("images/zombie_portrait.png must be square");
+    }
 }
 
-void GameGraphics::drawPreview(SDL_Renderer* renderer) const {
-    title_.draw(renderer, 24, 20);
-    for (size_t i = 0; i < sprites_.size(); ++i) {
-        const SDL_FRect destination{24.0f + static_cast<float>(i % 5) * 100,
-            70.0f + static_cast<float>(i / 5) * 100, 64, 64};
-        sprites_[i].draw(renderer, destination);
+void GameGraphics::drawArena(SDL_Renderer* renderer, const Camera& camera, SDL_FPoint viewSize,
+    const arena::Layout& layout) const {
+    const auto origin = camera.position();
+    const SDL_FRect view{origin.x, origin.y, viewSize.x, viewSize.y};
+    auto drawTiles = [&](const SDL_FRect& area, SpriteId material) {
+        if (!SDL_HasRectIntersectionFloat(&area, &view)) { return; }
+        const auto& tile = sprite(material);
+        for (float y = area.y; y < area.y + area.h; y += arena::tileSize) {
+            for (float x = area.x; x < area.x + area.w; x += arena::tileSize) {
+                const SDL_FRect bounds{x, y, arena::tileSize, arena::tileSize};
+                if (SDL_HasRectIntersectionFloat(&bounds, &view)) {
+                    tile.draw(renderer, camera.worldToScreen(bounds));
+                }
+            }
+        }
+    };
+    drawTiles(arena::bounds, SpriteId::ground);
+
+    // 用稀疏的地面标记提供世界坐标参照，标记随地面一起滚动。
+    constexpr float markerSpacing = arena::tileSize * 4;
+    require(SDL_SetRenderDrawColor(renderer, 188, 179, 145, 134), "Ground marker color");
+    for (float y = 0; y < arena::bounds.y + arena::bounds.h; y += markerSpacing) {
+        for (float x = 0; x < arena::bounds.x + arena::bounds.w; x += markerSpacing) {
+            const auto marker = camera.worldToScreen({x - 5, y - 5, 10, 10});
+            require(SDL_RenderLine(renderer, marker.x, marker.y + 5, marker.x + 10, marker.y + 5), "Ground marker");
+            require(SDL_RenderLine(renderer, marker.x + 5, marker.y, marker.x + 5, marker.y + 10), "Ground marker");
+        }
     }
-    // 同一正常角色旋转 90 度的预览；实际瞄准角度在玩家控制阶段接入。
-    sprite(SpriteId::player).draw(renderer, {24, 290, 64, 64}, 90);
+
+    for (const auto& wall : layout.walls()) {
+        drawTiles(wall, SpriteId::wall);
+    }
+    const auto edge = camera.worldToScreen(arena::bounds);
+    require(SDL_SetRenderDrawColor(renderer, 151, 142, 111, 255), "Map edge color");
+    require(SDL_RenderRect(renderer, &edge), "Map edge");
+}
+
+void GameGraphics::drawZombie(SDL_Renderer* renderer, const Camera& camera, const Zombie& zombie) const {
+    const auto& appearance = zombie.visualState() == VisualState::normal ? zombiePortrait_ : sprite(zombie.spriteId());
+    appearance.draw(renderer, camera.worldToScreen(zombie.collisionBounds()));
+}
+
+void GameGraphics::drawPlayer(SDL_Renderer* renderer, Resources& resources,
+    const Camera& camera, const Player& player) const {
+    if (player.visualState() == VisualState::dead) {
+        sprite(player.spriteId()).draw(renderer, camera.worldToScreen(player.collisionBounds()), player.facingAngle());
+        return;
+    }
+    auto drawPart = [&](const Sprite& part, SDL_FPoint localCenter, SDL_FPoint size) {
+        const auto center = player.localToWorld(localCenter);
+        const auto destination = camera.worldToScreen({center.x - size.x / 2, center.y - size.y / 2, size.x, size.y});
+        part.draw(renderer, destination, player.facingAngle());
+    };
+    const auto& model = player.weaponModel();
+    const auto gun = loadSprite(resources, model.texturePath, model.source);
+    drawPart(gun, {model.attachment.x + model.size.x / 2 - model.grip.x,
+        model.attachment.y + model.size.y / 2 - model.grip.y}, model.size);
+    const bool hurt = player.visualState() == VisualState::hurt;
+    if (hurt) {
+        require(SDL_SetTextureColorMod(playerTorso_.texture, 255, 112, 112), "Player hurt tint");
+    }
+    drawPart(playerTorso_, {-2, 0}, {30, 30 * playerTorso_.source.h / playerTorso_.source.w});
+    if (hurt) {
+        require(SDL_SetTextureColorMod(playerTorso_.texture, 255, 255, 255), "Reset player tint");
+    }
 }
 
 } // namespace zombie

@@ -5,6 +5,11 @@
 
 namespace zombie {
 
+class Camera;
+class Player;
+class Zombie;
+namespace arena { class Layout; }
+
 enum class SpriteId { player, playerHurt, playerDead, zombie, zombieHurt, zombieDead,
     ammo, health, ground, wall, count };
 enum class ActorType { player, zombie };
@@ -37,14 +42,16 @@ private:
 
 class GameGraphics {
 public:
-    // 存在 atlas.png 时使用图集，否则逐个加载独立图片；缺图保留空位。
-    void load(Resources& resources, SDL_Renderer* renderer);
+    void load(Resources& resources);
     const Sprite& sprite(SpriteId id) const { return sprites_.at(static_cast<size_t>(id)); }
-    void drawPreview(SDL_Renderer* renderer) const;
+    void drawArena(SDL_Renderer* renderer, const Camera& camera, SDL_FPoint viewSize, const arena::Layout& layout) const;
+    void drawZombie(SDL_Renderer* renderer, const Camera& camera, const Zombie& zombie) const;
+    void drawPlayer(SDL_Renderer* renderer, Resources& resources, const Camera& camera, const Player& player) const;
 
 private:
     std::array<Sprite, static_cast<size_t>(SpriteId::count)> sprites_{};
-    TextLabel title_;
+    Sprite playerTorso_;
+    Sprite zombiePortrait_;
 };
 
 } // namespace zombie

@@ -1,4 +1,5 @@
 #pragma once
+#include "zombie/arena.h"
 #include "zombie/entity.h"
 #include "zombie/weapon_model.h"
 
@@ -13,23 +14,21 @@ struct PlayerAttributes {
 class Player : public Entity {
 public:
     // 初始化玩家出生位置、移动速率及弹药。
-    explicit Player(SDL_FPoint position = {320, 240}, const PlayerAttributes& attributes = {});
-    // 玩家逻辑更新入口，deltaTime 单位为秒。
-    void update(double deltaTime) override;
-    // 朝向世界坐标目标；目标与中心重合时保留原朝向。
+    explicit Player(SDL_FPoint position = arena::playerSpawn, const PlayerAttributes& attributes = {});
+    // 人物朝向世界坐标目标；目标与中心重合时保留原朝向。
     void aimAt(SDL_FPoint target);
-    // WASD 输入轴：x 为右侧移，-y 为前进；转换到当前瞄准方向再交给公共移动模块。
-    void setRelativeMoveDirection(SDL_FPoint input);
-    // 根据玩家外观状态选择图片。
-    SpriteId spriteId() const override;
+    ActorType actorType() const override { return ActorType::player; }
     // 获取剩余弹药数量。
     int ammo() const { return ammo_; }
     const WeaponModel& weaponModel() const { return weaponModel_; }
     void setWeaponModel(const WeaponModel& model);
+    double facingAngle() const { return facingAngle_; } // 朝右为 0 度，顺时针为正。
+    SDL_FPoint localToWorld(SDL_FPoint local) const;
     SDL_FPoint weaponMuzzlePosition() const;
 
 private:
     int ammo_ = 100; // 玩家剩余弹药。
     WeaponModel weaponModel_;
+    double facingAngle_ = 0;
 };
 } // namespace zombie
