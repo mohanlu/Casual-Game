@@ -47,11 +47,13 @@ public:
     void drawArena(SDL_Renderer* renderer, const Camera& camera, SDL_FPoint viewSize, const arena::Layout& layout) const;
     void drawZombie(SDL_Renderer* renderer, const Camera& camera, const Zombie& zombie) const;
     void drawPlayer(SDL_Renderer* renderer, Resources& resources, const Camera& camera, const Player& player) const;
+    void drawPlayerHealth(SDL_Renderer* renderer, Resources& resources, const Player& player);
 
 private:
     std::array<Sprite, static_cast<size_t>(SpriteId::count)> sprites_{};
     Sprite playerTorso_;
-    Sprite zombiePortrait_;
+    Sprite zombieTorso_;
+    TextLabel playerHealth_;
 };
 
 } // namespace zombie

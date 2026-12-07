@@ -101,6 +101,16 @@ bool Layout::canOccupy(SDL_FPoint center, SDL_FPoint size) const {
     });
 }
 
+bool Layout::hasLineOfSight(SDL_FPoint from, SDL_FPoint to) const {
+    for (const auto& wall : walls_) {
+        // SDL 会裁剪传入的线段，每面墙都要检查原始线段。
+        auto start = from;
+        auto end = to;
+        if (SDL_GetRectAndLineIntersectionFloat(&wall, &start.x, &start.y, &end.x, &end.y)) { return false; }
+    }
+    return true;
+}
+
 SDL_FPoint Layout::move(SDL_FPoint center, SDL_FPoint size, SDL_FPoint displacement) const {
     center.x = moveAlongAxis(walls_, center.x, center.y, size.x / 2, size.y / 2, displacement.x, true);
     center.y = moveAlongAxis(walls_, center.y, center.x, size.y / 2, size.x / 2, displacement.y, false);

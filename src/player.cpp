@@ -8,12 +8,25 @@ constexpr double pi = 3.14159265358979323846;
 }
 
 Player::Player(SDL_FPoint position, const PlayerAttributes& attributes)
-    : Entity(position, attributes.moveSpeed, 32) {
-    if (attributes.maxHealth <= 0 || !std::isfinite(attributes.moveSpeed) || attributes.moveSpeed < 0) {
-        throw std::invalid_argument("Player health must be positive and speed must be finite and nonnegative");
+    : Entity(position, attributes.moveSpeed, 32), contactDamageInterval_(attributes.contactDamageInterval) {
+    if (attributes.maxHealth <= 0 || !std::isfinite(attributes.moveSpeed) || attributes.moveSpeed < 0 ||
+        !std::isfinite(contactDamageInterval_) || contactDamageInterval_ <= 0) {
+        throw std::invalid_argument("Invalid player health, speed or contact damage interval");
     }
     maxHealth_ = attributes.maxHealth;
     health_ = maxHealth_;
+}
+
+void Player::update(double deltaTime, const arena::Layout& layout) {
+    Entity::update(deltaTime, layout);
+    // 固定步长累计到间隔边界时，忽略浮点舍入留下的微小余量。
+    contactCooldown_ = contactCooldown_ <= deltaTime + 1e-12 ? 0 : contactCooldown_ - deltaTime;
+}
+
+void Player::takeContactDamage(int damage) {
+    if (damage <= 0 || health() == 0 || contactCooldown_ > 0) { return; }
+    takeDamage(damage);
+    contactCooldown_ = contactDamageInterval_;
 }
 
 void Player::setWeaponModel(const WeaponModel& model) {

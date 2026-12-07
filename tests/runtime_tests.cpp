@@ -144,12 +144,107 @@ void testActors() {
         "Shared interface must preserve separate actor data");
     check(player.ammo() == 100 && enemy.type() == zombie::ZombieType::basic,
         "Actor specific data");
-    check(player.health() == 100 && enemy.health() == 100 && player.moveSpeed() == 180 && enemy.moveSpeed() == 45,
+    check(player.health() == 100 && enemy.health() == 100 && player.moveSpeed() == 180 && enemy.moveSpeed() == 90,
         "Initial actor parameters");
     std::unique_ptr<zombie::Entity> actor = std::make_unique<zombie::Player>();
     check(actor->spriteId() == zombie::SpriteId::player, "Base pointer dispatch");
     actor = std::make_unique<zombie::Zombie>();
     check(actor->spriteId() == zombie::SpriteId::zombie, "Replace actor through virtual destructor");
+}
+
+void testZombieChase() {
+    using namespace zombie;
+    Zombie enemy({100, 100}, ZombieType::basic, {125, 72, 100, 5});
+    Player target({160, 180});
+    enemy.updateAgainst(target, 0.25, openArena);
+    check(enemy.health() == 125 && enemy.maxHealth() == 125 &&
+        std::abs(enemy.position().x - 110.8f) < 0.001f && std::abs(enemy.position().y - 114.4f) < 0.001f,
+        "A zombie at the perception limit advances directly toward its target at its own speed");
+    target.setPosition({400, 400});
+    const auto before = enemy.position();
+    enemy.updateAgainst(target, 0.25, openArena);
+    check(enemy.position().x == before.x && enemy.position().y == before.y && enemy.velocity().x == 0 &&
+        enemy.velocity().y == 0, "Moving past the perception limit stops an active chase");
+
+    const arena::Layout layout(0);
+    const auto& wall = layout.walls().front();
+    const float wallY = wall.y + wall.h / 2;
+    enemy.setPosition({wall.x - 24, wallY});
+    target.setPosition({wall.x + wall.w + 24, wallY});
+    check(layout.canOccupy(enemy.position(), enemy.size()) && layout.canOccupy(target.position(), target.size()) &&
+        !layout.hasLineOfSight(enemy.position(), target.position()) && !layout.hasLineOfSight(target.position(), enemy.position()),
+        "A wall blocks sight from either direction between two open positions");
+    enemy = Zombie(enemy.position());
+    enemy.setMoveDirection({1, 0});
+    enemy.updateAgainst(target, 0.25, layout);
+    check(enemy.position().x == wall.x - 24 && enemy.velocity().x == 0, "A blocked line of sight stops pursuit");
+    target.setPosition({wall.x - 24, wallY + 64});
+    enemy.updateAgainst(target, 0.25, layout);
+    check(enemy.position().y > wallY && enemy.velocity().x == 0, "A clear line of sight resumes pursuit");
+    check(layout.hasLineOfSight({wall.x - 64, wallY}, {wall.x - 32, wallY}),
+        "A wall behind the target does not block the finite sight segment");
+    enemy.setPosition({wall.x - enemy.size().x / 2, wallY});
+    enemy.setVelocity({90, 45});
+    enemy.update(0.25, layout);
+    check(std::abs(enemy.facingAngle() - 90) < 0.001 && enemy.position().y > wallY,
+        "The zombie faces its actual movement along the wall");
+}
+
+void testZombieWander() {
+    using namespace zombie;
+    const SDL_FPoint start{320, 240};
+    Player target({1000, 550});
+    Zombie enemy(start), repeated(start), other(start, ZombieType::basic, {}, 7);
+    auto tick = [&](Zombie& actor) { actor.updateAgainst(target, FixedStep::interval, openArena); };
+    for (int i = 0; i < 149; ++i) { tick(enemy); tick(repeated); tick(other); }
+    check(enemy.position().x == start.x && enemy.position().y == start.y, "A wandering zombie waits before moving");
+    tick(enemy);
+    tick(repeated);
+    tick(other);
+    const auto moving = enemy.position();
+    check(std::abs(std::hypot(moving.x - start.x, moving.y - start.y) - 0.75f) < 0.001f &&
+        repeated.position().x == moving.x && repeated.position().y == moving.y &&
+        (other.position().x != moving.x || other.position().y != moving.y),
+        "The seed chooses a direction and the zombie wanders at half chase speed");
+
+    target.setPosition({moving.x, moving.y + 100});
+    tick(enemy);
+    check(enemy.position().x == moving.x && enemy.position().y == moving.y + 1.5f &&
+        std::abs(enemy.facingAngle() - 90) < 0.001, "Spotting the player interrupts a wander immediately");
+
+    target.setPosition({1000, 550});
+    for (int i = 0; i < 90; ++i) { tick(repeated); }
+    const auto rested = repeated.position();
+    const float travel = std::hypot(rested.x - start.x, rested.y - start.y);
+    check(travel >= 35.9f && travel <= 63.1f, "A wander covers one short distance");
+    for (int i = 0; i < 60; ++i) { tick(repeated); }
+    check(repeated.position().x == rested.x && repeated.position().y == rested.y, "The zombie pauses after wandering");
+}
+
+void testZombieContact() {
+    using namespace zombie;
+    Player player({320, 240});
+    Zombie enemy({348, 240});
+    auto tick = [&] {
+        player.update(FixedStep::interval, openArena);
+        enemy.updateAgainst(player, FixedStep::interval, openArena);
+    };
+    tick();
+    check(player.health() == 95 && player.visualState() == VisualState::hurt, "First contact applies five damage");
+    const auto contactPosition = enemy.position();
+    for (int i = 0; i < 29; ++i) { tick(); }
+    check(player.health() == 95 && enemy.position().x == contactPosition.x, "Contact waits for the cooldown without stacking actors");
+    tick();
+    check(player.health() == 90, "Continuous contact applies the next hit after 30 fixed steps");
+
+    player.setPosition({800, 240});
+    for (int i = 0; i < 60; ++i) { tick(); }
+    check(player.health() == 90, "Leaving contact stops damage");
+    player.setPosition({enemy.position().x - 27, enemy.position().y});
+    tick();
+    check(player.health() == 85, "Contact after the cooldown applies damage immediately");
+    for (int i = 0; i < 17 * 30; ++i) { tick(); }
+    check(player.health() == 0 && player.visualState() == VisualState::dead, "Repeated contact takes health to zero");
 }
 
 void testCamera() {
@@ -405,7 +500,7 @@ void testWeaponModel() {
 }
 
 void testActorDrawing() {
-    check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
+    check(SDL_Init(SDL_INIT_VIDEO) && TTF_Init(), SDL_GetError());
     {
         std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
             SDL_CreateSurface(256, 192, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
@@ -453,13 +548,20 @@ void testActorDrawing() {
 
         render();
         const auto upperBodyFacingRight = pixels(66, 68, 10, 10);
+        const auto zombieFacingRight = actorPixels(enemy);
+        check(hasDrawing(188, 68, 24, 24) && !hasDrawing(184, 64, 2, 2),
+            "The zombie uses a visible torso with transparent corners");
         check(hasDrawing(96, 81, 9, 7) && !hasDrawing(73, 96, 10, 9),
             "The normal model draws a gun facing right");
         player.aimAt({80, 160});
+        enemy.setVelocity({0, 45});
+        enemy.update(0.1, openArena);
+        enemy.setPosition({200, 80});
         render();
         check(pixels(66, 68, 10, 10) != upperBodyFacingRight &&
             !hasDrawing(96, 81, 9, 7) && hasDrawing(73, 96, 10, 9),
             "The torso and gun both rotate toward the cursor");
+        check(actorPixels(enemy) != zombieFacingRight, "The zombie torso turns with its actual movement");
 
         const auto normalPlayer = actorPixels(player);
         const auto normalEnemy = actorPixels(enemy);
@@ -477,11 +579,12 @@ void testActorDrawing() {
             return std::abs(static_cast<int>(normal >> 16) - static_cast<int>(hurt >> 16)) <= 2;
         }), "The player hurt state keeps the same legless silhouette and facing");
         const auto hurtEnemy = actorPixels(enemy);
-        clear();
-        graphics.sprite(enemy.spriteId()).draw(renderer.get(), enemy.collisionBounds());
-        present();
-        check(actorPixels(enemy) == hurtEnemy && hurtEnemy != normalEnemy, "Zombie still uses its atlas hurt image");
+        check(hurtEnemy != normalEnemy && std::equal(normalEnemy.begin(), normalEnemy.end(), hurtEnemy.begin(),
+            [](Uint32 normal, Uint32 hurt) {
+                return std::abs(static_cast<int>(normal >> 16) - static_cast<int>(hurt >> 16)) <= 2;
+            }), "Zombie damage tints the same torso silhouette");
         player.update(0.2, openArena);
+        enemy.setVelocity({});
         enemy.update(0.2, openArena);
         render();
         check(actorPixels(player) == normalPlayer && actorPixels(enemy) == normalEnemy,
@@ -501,11 +604,36 @@ void testActorDrawing() {
         const auto deadEnemy = actorPixels(enemy);
         clear();
         graphics.sprite(player.spriteId()).draw(renderer.get(), player.collisionBounds(), player.facingAngle());
-        graphics.sprite(enemy.spriteId()).draw(renderer.get(), enemy.collisionBounds());
         present();
         check(actorPixels(player) == deadPlayer && deadPlayer != normalPlayer &&
-            actorPixels(enemy) == deadEnemy && deadEnemy != normalEnemy, "Death uses the original atlas images");
+            deadEnemy != normalEnemy && deadEnemy != hurtEnemy, "Death selects the player death art and darkens the zombie torso");
+
+        zombie::Player healthDisplay;
+        auto drawHealth = [&] {
+            clear();
+            graphics.drawPlayerHealth(renderer.get(), resources, healthDisplay);
+            present();
+        };
+        drawHealth();
+        constexpr Uint32 redFill = 0xa72f35, darkTrack = 0x2f181b;
+        check(pixels(216, 27, 1, 1).front() == redFill, "A full bar reaches the far edge");
+        const auto fullText = pixels(90, 31, 70, 14);
+        healthDisplay.takeDamage(45);
+        drawHealth();
+        check(pixels(130, 27, 1, 1).front() == redFill && pixels(133, 27, 1, 1).front() == darkTrack,
+            "A bar at 55 health fills 55 percent of its track");
+        const auto partialText = pixels(90, 31, 70, 14);
+        const auto whiteGlyphs = [](const auto& image) {
+            std::vector<bool> mask;
+            for (const Uint32 color : image) { mask.push_back((color & 0xffU) > 160); }
+            return mask;
+        };
+        check(whiteGlyphs(fullText) != whiteGlyphs(partialText), "The centered health label changes with current health");
+        healthDisplay.takeDamage(100);
+        drawHealth();
+        check(pixels(27, 27, 1, 1).front() == darkTrack, "At zero health there is no red fill");
     }
+    TTF_Quit();
     SDL_Quit();
 }
 
@@ -665,7 +793,7 @@ void testPauseSettingsFlow() {
 
 void testResultKeys() {
     using S = zombie::GameState;
-    const std::array<S, 4> expected{S::Victory, S::Defeat, S::Playing, S::Paused};
+    const std::array<S, 4> expected{S::Victory, S::Playing, S::Playing, S::Paused};
     for (int scenario = 0; scenario < 4; ++scenario) {
         zombie::Windows window;
         std::thread events([scenario] {
@@ -706,7 +834,7 @@ void testResultKeys() {
             key(SDL_SCANCODE_RETURN);
             if (scenario == 3) { key(SDL_SCANCODE_P); }
             if (scenario == 0) { key(SDL_SCANCODE_V); key(SDL_SCANCODE_X); }
-            else if (scenario == 1) { key(SDL_SCANCODE_X); key(SDL_SCANCODE_V); }
+            else if (scenario == 1) { key(SDL_SCANCODE_X); } // 实战失败由血量触发。
             else { key(SDL_SCANCODE_V, scenario == 2); key(SDL_SCANCODE_X, scenario == 2); }
             e.type = SDL_EVENT_QUIT;
             SDL_PushEvent(&e);
@@ -981,7 +1109,7 @@ void testGraphics() {
         std::filesystem::create_directories(root / "images");
         zombie::Resources resources(renderer.get(), root);
         zombie::Resources bundledResources(renderer.get());
-        constexpr const char* separateImages[] = {"images/player_parts.png", "images/zombie_portrait.png"};
+        constexpr const char* separateImages[] = {"images/player_parts.png", "images/zombie_torso.png"};
         for (const auto* path : separateImages) {
             std::filesystem::copy_file(bundledResources.root() / path, root / path,
                 std::filesystem::copy_options::overwrite_existing);
@@ -1058,6 +1186,9 @@ int main() {
         testPauseClock();
         std::cout << "Clock passed" << std::endl;
         testActors();
+        testZombieChase();
+        testZombieWander();
+        testZombieContact();
         testCamera();
         testPlayerControls();
         testArenaCollision();

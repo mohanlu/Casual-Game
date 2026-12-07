@@ -6,7 +6,7 @@
 
 `player_parts.png` 为 2026-12-01 通过 OpenAI 内置 image_gen 参考旧玩家生成的透明分层部件图。游戏读取上半身与步枪选区，生成提示词见项目 `docs/ASSETS.md`。
 
-`zombie_portrait.png` 为 2026-12-03 通过 OpenAI 内置 ImageGen 生成的原创方形像素头像。生成提示词见项目 `docs/ASSETS.md`。
+`zombie_torso.png` 由 OpenAI 内置 ImageGen 参考玩家上半身和项目旧僵尸图生成。游戏使用其中的无腿俯视模型，源选区与提示词见项目 `docs/ASSETS.md`。
 
 `atlas.png` 由 OpenAI 内置 image_gen 生成的角色状态、物品、地面和墙体素材拼成，每格 32×32。生成记录在项目的 `docs/imagegen-prompts.json`。
 
