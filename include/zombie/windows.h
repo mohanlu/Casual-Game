@@ -7,6 +7,7 @@
 #include "zombie/graphics.h"
 #include "zombie/menu.h"
 #include "zombie/player.h"
+#include "zombie/zombie.h"
 #include "zombie/camera.h"
 #include <optional>
 
@@ -49,6 +50,7 @@ private:
     std::unique_ptr<GameGraphics> graphics_;
     std::unique_ptr<Menu> menu_;
     std::unique_ptr<Player> player_;
+    std::unique_ptr<Zombie> zombie_;
     std::optional<std::uint32_t> launchSeed_;
     arena::Layout arena_;
     Camera camera_;

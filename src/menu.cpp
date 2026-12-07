@@ -32,7 +32,7 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
     const char* title = "ZOMBIE GAME";
     const char* subtitle = "废墟之中，继续生存";
     switch (state) {
-    case GameState::Playing: title = "场景已就绪"; subtitle = "玩法开发中 · 按 Esc / 空格 / P 暂停"; break;
+    case GameState::Playing: title = "生存行动"; subtitle = "避开僵尸 · 按 Esc / 空格 / P 暂停"; break;
     case GameState::Paused: title = "PAUSED"; subtitle = "游戏已暂停"; break;
     case GameState::Victory: title = "VICTORY"; subtitle = "本局结束"; break;
     case GameState::Defeat: title = "DEFEAT"; subtitle = "本局结束"; break;

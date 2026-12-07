@@ -8,6 +8,7 @@ namespace zombie {
 struct PlayerAttributes {
     int maxHealth = 100;
     float moveSpeed = 180; // 世界单位／秒。
+    double contactDamageInterval = 0.5; // 秒。
 };
 
 // 玩家角色及其专属属性。
@@ -15,6 +16,8 @@ class Player : public Entity {
 public:
     // 初始化玩家出生位置、移动速率及弹药。
     explicit Player(SDL_FPoint position = arena::playerSpawn, const PlayerAttributes& attributes = {});
+    void update(double deltaTime, const arena::Layout& layout) override;
+    void takeContactDamage(int damage);
     // 人物朝向世界坐标目标；目标与中心重合时保留原朝向。
     void aimAt(SDL_FPoint target);
     ActorType actorType() const override { return ActorType::player; }
@@ -30,5 +33,7 @@ private:
     int ammo_ = 100; // 玩家剩余弹药。
     WeaponModel weaponModel_;
     double facingAngle_ = 0;
+    double contactDamageInterval_;
+    double contactCooldown_ = 0;
 };
 } // namespace zombie

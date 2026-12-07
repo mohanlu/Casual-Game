@@ -192,8 +192,8 @@ void Windows::handleGameEvent(const SDL_Event& event) {
             refreshState();
             return;
         }
-        if (key == SDL_SCANCODE_V || key == SDL_SCANCODE_X) {
-            finishGame(key == SDL_SCANCODE_V);
+        if (key == SDL_SCANCODE_V) {
+            finishGame(true);
             return;
         }
     }
@@ -209,23 +209,23 @@ void Windows::advanceClock(Uint64 now) {
 }
 
 void Windows::update(double deltaTime) {
-    if (flow_.state() != GameState::Playing) { return; }
+    if (flow_.state() != GameState::Playing || !player_ || !zombie_) { return; }
     flow_.update(deltaTime);
-    if (player_) {
-        player_->setMoveDirection(input_.movementDirection());
-        player_->update(deltaTime, arena_);
+    player_->setMoveDirection(input_.movementDirection());
+    player_->update(deltaTime, arena_);
 
-        // 用移动后的镜头换算人物朝向。
-        updateViewport();
-        camera_.follow(player_->position(), viewWidth_, viewHeight_);
-        float windowX = 0, windowY = 0;
-        SDL_GetMouseState(&windowX, &windowY);
-        SDL_FPoint mouse;
-        require(SDL_RenderCoordinatesFromWindow(renderer_.get(), windowX, windowY, &mouse.x, &mouse.y),
-            "Aim coordinates");
-        player_->aimAt(camera_.screenToWorld(mouse));
-    }
-    // TODO: 接入僵尸和补给更新；胜败调用 finishGame()。
+    // 用移动后的镜头换算人物朝向。
+    updateViewport();
+    camera_.follow(player_->position(), viewWidth_, viewHeight_);
+    float windowX = 0, windowY = 0;
+    SDL_GetMouseState(&windowX, &windowY);
+    SDL_FPoint mouse;
+    require(SDL_RenderCoordinatesFromWindow(renderer_.get(), windowX, windowY, &mouse.x, &mouse.y),
+        "Aim coordinates");
+    player_->aimAt(camera_.screenToWorld(mouse));
+
+    zombie_->updateAgainst(*player_, deltaTime, arena_);
+    if (player_->health() == 0) { finishGame(false); }
 }
 
 void Windows::updateViewport() {
@@ -242,16 +242,21 @@ void Windows::render() {
         // 每帧使用最新玩家位置及可视尺寸，窗口缩放后仍保持玩家居中。
         if (player_) { camera_.follow(player_->position(), viewWidth_, viewHeight_); }
         graphics_->drawArena(renderer_.get(), camera_, {viewWidth_, viewHeight_}, arena_);
+        if (zombie_) { graphics_->drawZombie(renderer_.get(), camera_, *zombie_); }
         if (player_) {
             graphics_->drawPlayer(renderer_.get(), *resources_, camera_, *player_);
         }
     }
     menu_->draw(renderer_.get());
+    if (flow_.state() == GameState::Playing && player_) {
+        graphics_->drawPlayerHealth(renderer_.get(), *resources_, *player_);
+    }
     require(SDL_RenderPresent(renderer_.get()), "Render present");
 }
 
 void Windows::shutdown() {
     running_ = false;
+    zombie_.reset();
     player_.reset();
     menu_.reset();
     graphics_.reset();
@@ -303,6 +308,7 @@ void Windows::applyAction(MenuAction action) {
             require(SDL_SetWindowTitle(window_.get(), title.c_str()), "Map seed title");
             SDL_Log("%s", seedLabel.c_str());
             player_ = std::make_unique<Player>();
+            zombie_ = std::make_unique<Zombie>(arena::initialZombieSpawn, ZombieType::basic, ZombieAttributes{}, *seed);
             clock_.startNewGame();
         }
         break;
@@ -310,7 +316,10 @@ void Windows::applyAction(MenuAction action) {
     case MenuAction::Resume: changed = flow_.resume(); break;
     case MenuAction::MainMenu:
         changed = flow_.returnToMainMenu();
-        if (changed) { player_.reset(); }
+        if (changed) {
+            zombie_.reset();
+            player_.reset();
+        }
         break;
     case MenuAction::Settings:
         page_ = MenuPage::Settings;

@@ -80,10 +80,7 @@ void GameGraphics::load(Resources& resources) {
         sprites_[i] = {atlas.texture, {static_cast<float>((i % 5) * 32), static_cast<float>((i / 5) * 32), 32, 32}};
     }
     playerTorso_ = loadSprite(resources, "images/player_parts.png", {166, 172, 346, 303});
-    zombiePortrait_ = loadSprite(resources, "images/zombie_portrait.png");
-    if (zombiePortrait_.source.w != zombiePortrait_.source.h) {
-        throw std::runtime_error("images/zombie_portrait.png must be square");
-    }
+    zombieTorso_ = loadSprite(resources, "images/zombie_torso.png", {220, 280, 824, 704});
 }
 
 void GameGraphics::drawArena(SDL_Renderer* renderer, const Camera& camera, SDL_FPoint viewSize,
@@ -124,8 +121,19 @@ void GameGraphics::drawArena(SDL_Renderer* renderer, const Camera& camera, SDL_F
 }
 
 void GameGraphics::drawZombie(SDL_Renderer* renderer, const Camera& camera, const Zombie& zombie) const {
-    const auto& appearance = zombie.visualState() == VisualState::normal ? zombiePortrait_ : sprite(zombie.spriteId());
-    appearance.draw(renderer, camera.worldToScreen(zombie.collisionBounds()));
+    const auto state = zombie.visualState();
+    if (state != VisualState::normal) {
+        const auto color = state == VisualState::hurt ? SDL_Color{255, 125, 125, 255} : SDL_Color{110, 110, 110, 255};
+        require(SDL_SetTextureColorMod(zombieTorso_.texture, color.r, color.g, color.b), "Zombie state tint");
+    }
+    const auto center = zombie.position();
+    constexpr float width = 30;
+    const float height = width * zombieTorso_.source.h / zombieTorso_.source.w;
+    const auto destination = camera.worldToScreen({center.x - width / 2, center.y - height / 2, width, height});
+    zombieTorso_.draw(renderer, destination, zombie.facingAngle());
+    if (state != VisualState::normal) {
+        require(SDL_SetTextureColorMod(zombieTorso_.texture, 255, 255, 255), "Reset zombie tint");
+    }
 }
 
 void GameGraphics::drawPlayer(SDL_Renderer* renderer, Resources& resources,
@@ -151,6 +159,26 @@ void GameGraphics::drawPlayer(SDL_Renderer* renderer, Resources& resources,
     if (hurt) {
         require(SDL_SetTextureColorMod(playerTorso_.texture, 255, 255, 255), "Reset player tint");
     }
+}
+
+void GameGraphics::drawPlayerHealth(SDL_Renderer* renderer, Resources& resources, const Player& player) {
+    constexpr SDL_FRect bar{24, 24, 196, 28};
+    constexpr float inset = 2;
+    const SDL_FRect track{bar.x + inset, bar.y + inset, bar.w - inset * 2, bar.h - inset * 2};
+    auto fillBar = [&](const SDL_FRect& area, SDL_Color color) {
+        require(SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a) &&
+            SDL_RenderFillRect(renderer, &area), "Player health bar");
+    };
+    fillBar(bar, {133, 102, 101, 255});
+    fillBar(track, {47, 24, 27, 255});
+    if (player.health() > 0) {
+        const float fraction = static_cast<float>(player.health()) / player.maxHealth();
+        fillBar({track.x, track.y, track.w * fraction, track.h}, {167, 47, 53, 255});
+    }
+    playerHealth_.set(renderer, resources.font("images/ui.ttf", 18),
+        std::to_string(player.health()) + "/" + std::to_string(player.maxHealth()), {255, 246, 242, 255});
+    playerHealth_.draw(renderer, bar.x + (bar.w - playerHealth_.width()) / 2,
+        bar.y + (bar.h - playerHealth_.height()) / 2);
 }
 
 } // namespace zombie
