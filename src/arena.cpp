@@ -8,33 +8,39 @@
 namespace zombie::arena {
 namespace {
 
-constexpr std::array<SDL_FRect, 3> reservedAreas{{
+constexpr std::array<SDL_FRect, 2> reservedAreas{{
     {playerSpawn.x - tileSize, playerSpawn.y - tileSize, tileSize * 2, tileSize * 2},
-    {zombieSpawnX - tileSize / 2, zombieSpawnMinY - tileSize / 2, tileSize,
-        zombieSpawnMaxY - zombieSpawnMinY + tileSize},
     {ammoSpawnArea.x, ammoSpawnArea.y, tileSize * 2, tileSize * 2},
 }};
 
-float moveAlongAxis(const std::vector<SDL_FRect>& walls, float center, float crossCenter, float halfSize, float crossHalfSize,
-    float displacement, bool horizontal) {
+float moveAlongAxis(const std::vector<SDL_FRect>& walls, SolidActors actors, float center, float crossCenter,
+    float halfSize, float crossHalfSize, float displacement, bool horizontal) {
     const float lowerEdge = horizontal ? bounds.x : bounds.y;
     const float extent = horizontal ? bounds.w : bounds.h;
     float target = std::clamp(center + displacement, lowerEdge + halfSize, lowerEdge + extent - halfSize);
-    for (const auto& wall : walls) {
-        const float crossStart = horizontal ? wall.y : wall.x;
-        const float crossEnd = crossStart + (horizontal ? wall.h : wall.w);
+    auto clipToObstacle = [&](const SDL_FRect& obstacle) {
+        const float crossStart = horizontal ? obstacle.y : obstacle.x;
+        const float crossEnd = crossStart + (horizontal ? obstacle.h : obstacle.w);
         if (crossCenter <= crossStart - crossHalfSize || crossCenter >= crossEnd + crossHalfSize) {
-            continue;
+            return;
         }
-        const float wallStart = horizontal ? wall.x : wall.y;
-        const float nearFace = wallStart - halfSize;
-        const float farFace = wallStart + (horizontal ? wall.w : wall.h) + halfSize;
+        const float start = horizontal ? obstacle.x : obstacle.y;
+        const float nearFace = start - halfSize;
+        const float farFace = start + (horizontal ? obstacle.w : obstacle.h) + halfSize;
         if (displacement > 0 && center <= nearFace) {
             target = std::min(target, nearFace);
         } else if (displacement < 0 && center >= farFace) {
             target = std::max(target, farFace);
+        } else if (center > nearFace && center < farFace) {
+            // 已经有重叠时可以从原侧退开，朝障碍中心继续移动会被挡住。
+            const float middle = (nearFace + farFace) / 2;
+            if ((center < middle && displacement > 0) || (center > middle && displacement < 0)) {
+                target = center;
+            }
         }
-    }
+    };
+    for (const auto& wall : walls) { clipToObstacle(wall); }
+    for (std::size_t i = 0; i < actors.count; ++i) { clipToObstacle(actors.bounds[i]); }
     return target;
 }
 
@@ -111,9 +117,9 @@ bool Layout::hasLineOfSight(SDL_FPoint from, SDL_FPoint to) const {
     return true;
 }
 
-SDL_FPoint Layout::move(SDL_FPoint center, SDL_FPoint size, SDL_FPoint displacement) const {
-    center.x = moveAlongAxis(walls_, center.x, center.y, size.x / 2, size.y / 2, displacement.x, true);
-    center.y = moveAlongAxis(walls_, center.y, center.x, size.y / 2, size.x / 2, displacement.y, false);
+SDL_FPoint Layout::move(SDL_FPoint center, SDL_FPoint size, SDL_FPoint displacement, SolidActors actors) const {
+    center.x = moveAlongAxis(walls_, actors, center.x, center.y, size.x / 2, size.y / 2, displacement.x, true);
+    center.y = moveAlongAxis(walls_, actors, center.y, center.x, size.y / 2, size.x / 2, displacement.y, false);
     return center;
 }
 

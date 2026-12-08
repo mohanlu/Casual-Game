@@ -16,7 +16,7 @@ constexpr std::array<SDL_FPoint, 8> wanderDirections{{
 }
 
 Zombie::Zombie(SDL_FPoint position, ZombieType type, const ZombieAttributes& attributes, std::uint32_t wanderSeed)
-    : Entity(position, attributes.moveSpeed, 24), type_(type),
+    : Entity(position, attributes.moveSpeed, bodySize), type_(type),
       perceptionDistance_(attributes.perceptionDistance), contactDamage_(attributes.contactDamage),
       wanderRandom_(wanderSeed), wanderWait_(wanderMinWait) {
     if (attributes.maxHealth <= 0 || !std::isfinite(moveSpeed_) || moveSpeed_ < 0 ||
@@ -42,9 +42,9 @@ void Zombie::setWanderVelocity(double deltaTime) {
     wanderTime_ = std::max(0.0, wanderTime_ - deltaTime);
 }
 
-void Zombie::update(double deltaTime, const arena::Layout& layout) {
+void Zombie::update(double deltaTime, const arena::Layout& layout, arena::SolidActors actors) {
     const auto before = position_;
-    Entity::update(deltaTime, layout);
+    Entity::update(deltaTime, layout, actors);
     const SDL_FPoint moved{position_.x - before.x, position_.y - before.y};
     if (moved.x != 0 || moved.y != 0) {
         constexpr double radiansToDegrees = 57.29577951308232;
@@ -60,7 +60,11 @@ void Zombie::updateAgainst(Player& target, double deltaTime, const arena::Layout
     const auto targetBounds = target.collisionBounds();
     const auto touchesTarget = [&] {
         const auto bounds = collisionBounds();
-        return SDL_HasRectIntersectionFloat(&bounds, &targetBounds);
+        constexpr float tolerance = 0.001f; // 贴边时的坐标舍入误差。
+        return bounds.x <= targetBounds.x + targetBounds.w + tolerance &&
+            targetBounds.x <= bounds.x + bounds.w + tolerance &&
+            bounds.y <= targetBounds.y + targetBounds.h + tolerance &&
+            targetBounds.y <= bounds.y + bounds.h + tolerance;
     };
     const SDL_FPoint direction{targetCenter.x - position_.x, targetCenter.y - position_.y};
     const bool inContact = touchesTarget();
@@ -73,10 +77,10 @@ void Zombie::updateAgainst(Player& target, double deltaTime, const arena::Layout
     } else {
         setWanderVelocity(deltaTime);
     }
-    update(deltaTime, layout);
+    update(deltaTime, layout, {&targetBounds, 1});
     if (touchesTarget()) {
         setMoveDirection({});
-        target.takeContactDamage(contactDamage_);
+        target.takeContactDamage(contactDamage_, {targetCenter.x - position_.x, targetCenter.y - position_.y});
     }
 }
 

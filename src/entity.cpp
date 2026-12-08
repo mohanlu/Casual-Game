@@ -14,11 +14,11 @@ void Entity::setMoveDirection(SDL_FPoint direction) {
         : SDL_FPoint{});
 }
 
-void Entity::update(double deltaTime, const arena::Layout& layout) {
+void Entity::update(double deltaTime, const arena::Layout& layout, arena::SolidActors actors) {
     if (health_ == 0) { return; }
     hurtTimeRemaining_ = std::max(0.0, hurtTimeRemaining_ - deltaTime);
     const auto seconds = static_cast<float>(deltaTime);
-    position_ = layout.move(position_, size(), {velocity_.x * seconds, velocity_.y * seconds});
+    position_ = layout.move(position_, size(), {velocity_.x * seconds, velocity_.y * seconds}, actors);
 }
 
 void Entity::takeDamage(int damage) {

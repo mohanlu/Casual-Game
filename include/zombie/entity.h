@@ -1,5 +1,6 @@
 #pragma once
 
+#include "zombie/arena.h"
 #include "zombie/graphics.h"
 
 namespace zombie {
@@ -11,7 +12,7 @@ public:
     virtual ~Entity() = default;
 
     // 推进角色逻辑，deltaTime 单位为秒。
-    virtual void update(double deltaTime, const arena::Layout& layout);
+    virtual void update(double deltaTime, const arena::Layout& layout, arena::SolidActors actors = {});
     virtual ActorType actorType() const = 0;
     SpriteId spriteId() const { return actorSprite(actorType(), visualState()); }
     void takeDamage(int damage);

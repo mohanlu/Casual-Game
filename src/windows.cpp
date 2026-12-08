@@ -209,10 +209,16 @@ void Windows::advanceClock(Uint64 now) {
 }
 
 void Windows::update(double deltaTime) {
-    if (flow_.state() != GameState::Playing || !player_ || !zombie_) { return; }
+    if (flow_.state() != GameState::Playing || !player_) { return; }
     flow_.update(deltaTime);
     player_->setMoveDirection(input_.movementDirection());
-    player_->update(deltaTime, arena_);
+    zombies_.collectCollisionBounds(zombieBounds_);
+    player_->update(deltaTime, arena_, {zombieBounds_.data(), zombieBounds_.size()});
+    zombies_.update(*player_, deltaTime, arena_);
+    if (player_->health() == 0) {
+        finishGame(false);
+        return;
+    }
 
     // 用移动后的镜头换算人物朝向。
     updateViewport();
@@ -223,9 +229,6 @@ void Windows::update(double deltaTime) {
     require(SDL_RenderCoordinatesFromWindow(renderer_.get(), windowX, windowY, &mouse.x, &mouse.y),
         "Aim coordinates");
     player_->aimAt(camera_.screenToWorld(mouse));
-
-    zombie_->updateAgainst(*player_, deltaTime, arena_);
-    if (player_->health() == 0) { finishGame(false); }
 }
 
 void Windows::updateViewport() {
@@ -242,7 +245,7 @@ void Windows::render() {
         // 每帧使用最新玩家位置及可视尺寸，窗口缩放后仍保持玩家居中。
         if (player_) { camera_.follow(player_->position(), viewWidth_, viewHeight_); }
         graphics_->drawArena(renderer_.get(), camera_, {viewWidth_, viewHeight_}, arena_);
-        if (zombie_) { graphics_->drawZombie(renderer_.get(), camera_, *zombie_); }
+        for (const auto& enemy : zombies_.members()) { graphics_->drawZombie(renderer_.get(), camera_, enemy); }
         if (player_) {
             graphics_->drawPlayer(renderer_.get(), *resources_, camera_, *player_);
         }
@@ -256,7 +259,7 @@ void Windows::render() {
 
 void Windows::shutdown() {
     running_ = false;
-    zombie_.reset();
+    zombies_ = {};
     player_.reset();
     menu_.reset();
     graphics_.reset();
@@ -308,7 +311,7 @@ void Windows::applyAction(MenuAction action) {
             require(SDL_SetWindowTitle(window_.get(), title.c_str()), "Map seed title");
             SDL_Log("%s", seedLabel.c_str());
             player_ = std::make_unique<Player>();
-            zombie_ = std::make_unique<Zombie>(arena::initialZombieSpawn, ZombieType::basic, ZombieAttributes{}, *seed);
+            zombies_ = ZombieGroup(flow_.zombieTarget(), *seed, arena_);
             clock_.startNewGame();
         }
         break;
@@ -317,7 +320,7 @@ void Windows::applyAction(MenuAction action) {
     case MenuAction::MainMenu:
         changed = flow_.returnToMainMenu();
         if (changed) {
-            zombie_.reset();
+            zombies_ = {};
             player_.reset();
         }
         break;

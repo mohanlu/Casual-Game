@@ -166,6 +166,14 @@ void testZombieChase() {
     check(enemy.position().x == before.x && enemy.position().y == before.y && enemy.velocity().x == 0 &&
         enemy.velocity().y == 0, "Moving past the perception limit stops an active chase");
 
+    Zombie defaultEnemy({120, 400});
+    Player farTarget({120 + zombieChaseDistance + 1, 400});
+    defaultEnemy.updateAgainst(farTarget, FixedStep::interval, openArena);
+    check(defaultEnemy.position().x == 120, "A default zombie does not chase beyond the shared distance limit");
+    farTarget.setPosition({120 + zombieChaseDistance, 400});
+    defaultEnemy.updateAgainst(farTarget, FixedStep::interval, openArena);
+    check(defaultEnemy.position().x > 120, "A default zombie chases at the shared distance limit");
+
     const arena::Layout layout(0);
     const auto& wall = layout.walls().front();
     const float wallY = wall.y + wall.h / 2;
@@ -223,7 +231,7 @@ void testZombieWander() {
 
 void testZombieContact() {
     using namespace zombie;
-    Player player({320, 240});
+    Player player({320, 240}, {100, 180, 0.5, 0});
     Zombie enemy({348, 240});
     auto tick = [&] {
         player.update(FixedStep::interval, openArena);
@@ -245,6 +253,169 @@ void testZombieContact() {
     check(player.health() == 85, "Contact after the cooldown applies damage immediately");
     for (int i = 0; i < 17 * 30; ++i) { tick(); }
     check(player.health() == 0 && player.visualState() == VisualState::dead, "Repeated contact takes health to zero");
+}
+
+void testContactKnockback() {
+    using namespace zombie;
+    Player player;
+    Zombie enemy({347, 240});
+    player.setMoveDirection({1, 0});
+    enemy.updateAgainst(player, FixedStep::interval, openArena);
+    player.takeContactDamage(5, {1, 0});
+    for (int i = 0; i < 6; ++i) { player.update(FixedStep::interval, openArena); }
+    check(player.health() == 95 && player.position().x == 308 && player.position().y == 240,
+        "A hit pushes the player 12 units away against held input; cooldown blocks a second hit and push");
+    player.update(FixedStep::interval, openArena);
+    check(player.position().x == 311, "Movement input resumes after the short knockback");
+
+    const arena::Layout layout(0);
+    const auto& wall = layout.walls().front();
+    const float wallRight = wall.x + wall.w;
+    Player atWall({wallRight + 20, wall.y + wall.h / 2});
+    atWall.takeContactDamage(5, {-1, 0});
+    atWall.update(0.1, layout);
+    check(atWall.health() == 95 && atWall.collisionBounds().x == wallRight &&
+        layout.canOccupy(atWall.position(), atWall.size()), "A wall stops knockback at the player's collision edge");
+
+    Player atBoundary({arena::bounds.x + 19, 240});
+    atBoundary.takeContactDamage(5, {-1, 0});
+    atBoundary.update(0.1, openArena);
+    check(atBoundary.collisionBounds().x == arena::bounds.x, "Knockback cannot cross the map boundary");
+}
+
+void testPlayerZombieCollision() {
+    using namespace zombie;
+    Player player;
+    ZombieGroup group(2, 0, openArena);
+    group.member(0) = Zombie({348, 240}, ZombieType::basic, {100, 0, 500, 5});
+    group.member(1) = Zombie({286, 240}, ZombieType::basic, {100, 0, 500, 5});
+    std::vector<SDL_FRect> bounds;
+    auto tick = [&] {
+        group.collectCollisionBounds(bounds);
+        player.update(FixedStep::interval, openArena, {bounds.data(), bounds.size()});
+        group.update(player, FixedStep::interval, openArena);
+    };
+
+    tick();
+    check(player.health() == 95, "Touching a zombie still triggers contact damage without overlap");
+    for (int i = 0; i < 6; ++i) { tick(); }
+    check(player.position().x == 314 && player.collisionBounds().x == 298,
+        "Knockback stops when it reaches a second zombie behind the player");
+    player.setMoveDirection({-1, 0});
+    for (int i = 0; i < 6; ++i) { tick(); }
+    check(player.position().x == 314, "Held movement cannot cross the zombie after knockback ends");
+    player.setMoveDirection({0, 1});
+    for (int i = 0; i < 10; ++i) { tick(); }
+    check(player.position().x == 314 && player.position().y == 270, "The player can move along the zombie's edge");
+    player.setMoveDirection({-1, 0});
+    tick();
+    check(player.position().x == 311, "The player can go around the zombie");
+
+    Player runner({180, 240});
+    runner.setMoveDirection({1, 0});
+    group.collectCollisionBounds(bounds);
+    runner.update(1, openArena, {bounds.data(), bounds.size()});
+    check(runner.position().x == 258, "A large displacement stops at the nearest zombie instead of tunneling");
+    runner.setPosition({259, 240});
+    runner.update(1, openArena, {bounds.data(), bounds.size()});
+    check(runner.position().x == 259, "An existing overlap cannot be used to pass through the zombie");
+    runner.setVelocity({-1, 0});
+    runner.update(1, openArena, {bounds.data(), bounds.size()});
+    check(runner.position().x == 258, "The player can back out of an existing overlap");
+    group.member(0).takeDamage(100);
+    group.member(1).takeDamage(100);
+    group.collectCollisionBounds(bounds);
+    runner.setMoveDirection({1, 0});
+    runner.update(1, openArena, {bounds.data(), bounds.size()});
+    check(bounds.empty() && runner.position().x == 438, "Defeated zombies no longer block movement");
+
+    Zombie chasing({400, 240});
+    Player target;
+    chasing.updateAgainst(target, 1, openArena);
+    check(chasing.position().x == 348 && target.health() == 95, "Chasing stops at the player's edge and still deals damage");
+}
+
+void testZombieSpawning() {
+    using namespace zombie;
+    const arena::Layout layout(0);
+    Player player;
+    const auto& area = arena::zombieSpawnArea;
+    for (const int cap : {50, 100, 200}) {
+        ZombieGroup group(cap, 0, layout);
+        check(group.spawnedCount() == 6 && group.members().size() == 6, "The opening wave counts toward the cap");
+        for (std::size_t i = 0; i < group.members().size(); ++i) { group.member(i).takeDamage(100); }
+        group.update(player, 7.99, layout);
+        check(group.spawnedCount() == 6 && group.members().empty(), "Deaths remove only living members and do not reset the count");
+        float firstSpawnX = 0;
+        bool changedColumn = false;
+        for (int expected = 7; expected <= cap; ++expected) {
+            group.update(player, expected == 7 ? 0.01 : 8.0, layout);
+            check(group.spawnedCount() == expected && group.members().size() == 1,
+                "Later waves spawn one at a time from the remaining lifetime quota");
+            const auto& enemy = group.members().front();
+            const auto position = enemy.position();
+            check(position.x >= area.x && position.x < area.x + area.w && position.y >= area.y &&
+                position.y < area.y + area.h && layout.canOccupy(position, enemy.size()),
+                "Later zombies spawn in walkable positions on the right side");
+            if (expected == 7) { firstSpawnX = position.x; }
+            else if (position.x != firstSpawnX) { changedColumn = true; }
+            group.member(0).takeDamage(100);
+        }
+        check(changedColumn, "Later spawns are distributed across multiple x positions");
+        group.update(player, 16, layout);
+        check(group.members().empty() && group.spawnedCount() == cap, "No spawn can exceed the selected lifetime cap");
+    }
+
+    ZombieGroup unoccupied(50, 0, layout), occupied(50, 0, layout);
+    for (std::size_t i = 0; i < unoccupied.members().size(); ++i) {
+        unoccupied.member(i).takeDamage(100);
+        occupied.member(i).takeDamage(100);
+    }
+    unoccupied.update(player, 8, layout);
+    Player standingOnSpawn(unoccupied.members().front().position());
+    occupied.update(standingOnSpawn, 8, layout);
+    check(occupied.members().size() == 1, "Another spot is found when the first seeded spawn overlaps the player");
+    const auto spawnBounds = occupied.members().front().collisionBounds();
+    const auto playerBounds = standingOnSpawn.collisionBounds();
+    SDL_FRect overlap;
+    check(!SDL_GetRectIntersectionFloat(&spawnBounds, &playerBounds, &overlap) || overlap.w <= 0 || overlap.h <= 0,
+        "Later spawns avoid the player's collision box");
+
+    ZombieGroup paused(50, 0, layout);
+    for (std::size_t i = 0; i < paused.members().size(); ++i) { paused.member(i).takeDamage(100); }
+    GameClock clock;
+    auto tick = [&](double deltaTime) { paused.update(player, deltaTime, layout); };
+    clock.setRunning(true);
+    for (std::uint64_t i = 1; i <= 31; ++i) { clock.advanceTo(i * 250'000'000, tick); }
+    clock.setRunning(false);
+    clock.advanceTo(20'000'000'000, tick);
+    check(paused.spawnedCount() == 6, "Wall time while paused does not trigger a spawn");
+    clock.setRunning(true);
+    clock.advanceTo(20'250'000'000, tick);
+    check(paused.spawnedCount() == 7, "Resuming preserves the remaining quarter second until the next spawn");
+}
+
+void testZombieSeparation() {
+    using namespace zombie;
+    const arena::Layout layout(0);
+    const auto& wall = layout.walls().front();
+    const float wallY = wall.y + wall.h / 2;
+    const float touchingX = wall.x - Zombie::bodySize / 2;
+    ZombieGroup group(2, 0, layout);
+    group.member(0).setPosition({touchingX, wallY});
+    group.member(1).setPosition({touchingX - 1, wallY});
+    Player distant({900, 700});
+    group.update(distant, FixedStep::interval, layout);
+    check(group.member(0).position().x == touchingX && group.member(1).position().x == touchingX - Zombie::bodySize &&
+        layout.canOccupy(group.member(1).position(), group.member(1).size()),
+        "The free zombie takes the whole separation shift when its neighbor is against a wall");
+
+    Player player;
+    group.member(0) = Zombie({348, 240}, ZombieType::basic, {100, 0, 500, 5});
+    group.member(1) = Zombie({349, 240}, ZombieType::basic, {100, 0, 500, 5});
+    group.update(player, FixedStep::interval, openArena);
+    check(group.member(0).position().x == 348 && group.member(1).position().x == 372,
+        "Separating zombies cannot push the front zombie into the player");
 }
 
 void testCamera() {
@@ -379,18 +550,29 @@ void testArenaSeeds() {
         "Different seeds can change both wall positions and shapes");
 
     const zombie::Player player;
-    const zombie::Zombie enemy;
-    auto checkSpawns = [&](const arena::Layout& layout) {
+    auto checkSpawns = [&](std::uint32_t seed) {
+        const arena::Layout layout(seed);
         check(layout.walls().size() == 8, "Each sector contributes one wall");
         check(layout.canOccupy(player.position(), player.size()) && layout.canOccupy({64, 64}, player.size()),
             "The player spawn and reserved ammo area stay open");
-        for (int y = arena::zombieSpawnMinY; y <= arena::zombieSpawnMaxY; ++y) {
-            check(layout.canOccupy({static_cast<float>(arena::zombieSpawnX), static_cast<float>(y)}, enemy.size()),
-                "The entire spawn line fits a zombie without hitting walls or edges");
+        const zombie::ZombieGroup opening(50, seed, layout);
+        const auto& members = opening.members();
+        check(members.size() == 6 && members[0].position().x != members[1].position().x &&
+            members[0].position().y != members[2].position().y, "Each map starts with six enemies scattered across both axes");
+        for (std::size_t i = 0; i < members.size(); ++i) {
+            const auto& actor = members[i];
+            const auto position = actor.position();
+            check(position.x > arena::playerSpawn.x && layout.canOccupy(position, actor.size()),
+                "Opening spawns stay on walkable ground to the right of the player");
+            for (std::size_t j = 0; j < i; ++j) {
+                const auto neighbor = members[j].position();
+                check(std::abs(position.x - neighbor.x) >= zombie::Zombie::bodySize ||
+                    std::abs(position.y - neighbor.y) >= zombie::Zombie::bodySize, "Opening spawns do not overlap");
+            }
         }
     };
-    for (std::uint32_t seed = 0; seed < 64; ++seed) { checkSpawns(arena::Layout(seed)); }
-    checkSpawns(arena::Layout(std::numeric_limits<std::uint32_t>::max()));
+    for (std::uint32_t seed = 0; seed < 64; ++seed) { checkSpawns(seed); }
+    checkSpawns(std::numeric_limits<std::uint32_t>::max());
 }
 
 void testArenaConnectivity(const zombie::arena::Layout& layout) {
@@ -399,8 +581,6 @@ void testArenaConnectivity(const zombie::arena::Layout& layout) {
     const zombie::Zombie enemy;
     const auto& ammo = arena::ammoSpawnArea;
     check(ammo.x == 0 && ammo.y == 0 && ammo.w == 640 && ammo.h == 480, "Ammo spawn coordinates stay fixed");
-    check(arena::zombieSpawnX == 740 && arena::zombieSpawnMinY == 0 && arena::zombieSpawnMaxY == 479,
-        "Zombie spawn coordinates stay fixed");
 
     // 墙面、地图边缘和碰撞框半宽都对齐到 4 单位，沿网格测试两个尺寸的连通性。
     constexpr int step = 4;
@@ -1189,6 +1369,10 @@ int main() {
         testZombieChase();
         testZombieWander();
         testZombieContact();
+        testContactKnockback();
+        testPlayerZombieCollision();
+        testZombieSpawning();
+        testZombieSeparation();
         testCamera();
         testPlayerControls();
         testArenaCollision();
