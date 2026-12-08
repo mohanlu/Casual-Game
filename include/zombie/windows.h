@@ -7,9 +7,10 @@
 #include "zombie/graphics.h"
 #include "zombie/menu.h"
 #include "zombie/player.h"
-#include "zombie/zombie.h"
+#include "zombie/zombie_group.h"
 #include "zombie/camera.h"
 #include <optional>
+#include <vector>
 
 namespace zombie {
 
@@ -50,7 +51,8 @@ private:
     std::unique_ptr<GameGraphics> graphics_;
     std::unique_ptr<Menu> menu_;
     std::unique_ptr<Player> player_;
-    std::unique_ptr<Zombie> zombie_;
+    ZombieGroup zombies_;
+    std::vector<SDL_FRect> zombieBounds_;
     std::optional<std::uint32_t> launchSeed_;
     arena::Layout arena_;
     Camera camera_;

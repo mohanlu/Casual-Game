@@ -1,32 +1,54 @@
 #include "zombie/player.h"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace zombie {
 namespace {
 constexpr double pi = 3.14159265358979323846;
+constexpr double knockbackDuration = 0.1;
 }
 
 Player::Player(SDL_FPoint position, const PlayerAttributes& attributes)
-    : Entity(position, attributes.moveSpeed, 32), contactDamageInterval_(attributes.contactDamageInterval) {
+    : Entity(position, attributes.moveSpeed, 32), contactDamageInterval_(attributes.contactDamageInterval),
+      contactKnockbackDistance_(attributes.contactKnockbackDistance) {
     if (attributes.maxHealth <= 0 || !std::isfinite(attributes.moveSpeed) || attributes.moveSpeed < 0 ||
-        !std::isfinite(contactDamageInterval_) || contactDamageInterval_ <= 0) {
-        throw std::invalid_argument("Invalid player health, speed or contact damage interval");
+        !std::isfinite(contactDamageInterval_) || contactDamageInterval_ <= 0 ||
+        !std::isfinite(contactKnockbackDistance_) || contactKnockbackDistance_ < 0) {
+        throw std::invalid_argument("Invalid player health, speed or contact attributes");
     }
     maxHealth_ = attributes.maxHealth;
     health_ = maxHealth_;
 }
 
-void Player::update(double deltaTime, const arena::Layout& layout) {
-    Entity::update(deltaTime, layout);
+void Player::update(double deltaTime, const arena::Layout& layout, arena::SolidActors actors) {
+    if (health() == 0) { return; }
+    const auto inputVelocity = velocity_;
+    if (knockbackRemaining_ > 0 && deltaTime > 0) {
+        const double elapsed = std::min(deltaTime, knockbackRemaining_);
+        const auto pushFraction = static_cast<float>(elapsed / deltaTime);
+        const float inputFraction = 1 - pushFraction;
+        // 击退期间短暂接管位移，防止按住朝向僵尸的方向直接抵消击退。
+        setVelocity({knockbackVelocity_.x * pushFraction + inputVelocity.x * inputFraction,
+            knockbackVelocity_.y * pushFraction + inputVelocity.y * inputFraction});
+        knockbackRemaining_ = knockbackRemaining_ <= elapsed + 1e-12 ? 0 : knockbackRemaining_ - elapsed;
+    }
+    Entity::update(deltaTime, layout, actors);
+    setVelocity(inputVelocity);
     // 固定步长累计到间隔边界时，忽略浮点舍入留下的微小余量。
     contactCooldown_ = contactCooldown_ <= deltaTime + 1e-12 ? 0 : contactCooldown_ - deltaTime;
 }
 
-void Player::takeContactDamage(int damage) {
+void Player::takeContactDamage(int damage, SDL_FPoint direction) {
     if (damage <= 0 || health() == 0 || contactCooldown_ > 0) { return; }
     takeDamage(damage);
     contactCooldown_ = contactDamageInterval_;
+    if (health() == 0 || contactKnockbackDistance_ == 0) { return; }
+    const float length = std::hypot(direction.x, direction.y);
+    const auto speed = static_cast<float>(contactKnockbackDistance_ / knockbackDuration);
+    knockbackVelocity_ = length > 0 ? SDL_FPoint{direction.x / length * speed, direction.y / length * speed}
+        : SDL_FPoint{speed, 0};
+    knockbackRemaining_ = knockbackDuration;
 }
 
 void Player::setWeaponModel(const WeaponModel& model) {
