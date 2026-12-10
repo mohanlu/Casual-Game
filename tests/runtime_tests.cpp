@@ -579,8 +579,6 @@ void testArenaConnectivity(const zombie::arena::Layout& layout) {
     namespace arena = zombie::arena;
     const zombie::Player player;
     const zombie::Zombie enemy;
-    const auto& ammo = arena::ammoSpawnArea;
-    check(ammo.x == 0 && ammo.y == 0 && ammo.w == 640 && ammo.h == 480, "Ammo spawn coordinates stay fixed");
 
     // 墙面、地图边缘和碰撞框半宽都对齐到 4 单位，沿网格测试两个尺寸的连通性。
     constexpr int step = 4;
@@ -608,18 +606,12 @@ void testArenaConnectivity(const zombie::arena::Layout& layout) {
             visit({cell.x, cell.y - 1}); visit({cell.x, cell.y + 1});
         }
 
-        int supplyPositions = 0;
         for (int row = 0; row < rows; ++row) {
             for (int col = 0; col < columns; ++col) {
                 const SDL_FPoint center{arena::bounds.x + col * step, arena::bounds.y + row * step};
                 check(reached[row][col] == layout.canOccupy(center, size), "No open passage is isolated from the player spawn");
-                if (reached[row][col] && center.x >= ammo.x && center.x < ammo.x + ammo.w &&
-                    center.y >= ammo.y && center.y < ammo.y + ammo.h) {
-                    ++supplyPositions;
-                }
             }
         }
-        check(supplyPositions > 0, "Fixed supply area offers reachable positions");
     }
 }
 
@@ -738,7 +730,8 @@ void testHitscan() {
             "The nearest enemy takes 20 damage and the tracer stops at its front edge");
     }
     enemies.update(player, FixedStep::interval, openArena);
-    check(enemies.members().size() == 1 && enemies.spawnedCount() == 2, "A killed enemy leaves the map without changing the spawn total");
+    check(enemies.members().size() == 1 && enemies.spawnedCount() == 2 && enemies.killedCount() == 1,
+        "A killed enemy leaves the map and increments kills without changing the spawn total");
 
     ZombieGroup empty;
     const auto aimNear = resolveShot(player, openArena, empty);
@@ -768,11 +761,105 @@ void testHitscan() {
         "An enemy in front of a wall is hit first");
 }
 
+void testItems() {
+    using namespace zombie;
+    const arena::Layout level(0);
+    GunAttributes weapon;
+    weapon.magazineCapacity = 17;
+    Player player(arena::playerSpawn, {}, weapon);
+    ItemField field(0, level, player);
+    Inventory inventory;
+    const auto numKits = itemRules::healthSpawnPositions.size();
+    check(field.items().size() == numKits, "The initial kits spawn with the configured quantity");
+    auto advance = [&](int steps) {
+        for (int i = 0; i < steps; ++i) { field.step(level, player); }
+    };
+    advance(itemRules::ammoSpawnSteps - 1);
+    check(field.items().size() == numKits, "Ammo does not spawn before exactly 501 steps");
+    advance(1);
+    check(field.items().size() == numKits + 1 && field.items().back().type == ItemType::ammo,
+        "Exactly one ammo item spawns on step 501");
+    advance(itemRules::ammoSpawnSteps * static_cast<int>(itemRules::ammoMapLimit + 1));
+    check(field.items().size() == numKits + itemRules::ammoMapLimit, "Ammo respects its own map limit");
+    for (const auto& item : field.items()) {
+        check(level.canOccupy(item.position, itemRules::worldSize), "All items fit within the arena without walls");
+    }
+
+    for (const auto seed : {0u, 42u, 43u, 0xffffffffu}) {
+        const arena::Layout seeded(seed);
+        ItemField supplies(seed, seeded, player);
+        ItemField sameSeed(seed, seeded, player);
+        for (int i = 0; i < itemRules::ammoSpawnSteps * static_cast<int>(itemRules::ammoMapLimit); ++i) {
+            supplies.step(seeded, player);
+            sameSeed.step(seeded, player);
+        }
+        bool outsideOldArea = false;
+        for (std::size_t i = 0; i < supplies.items().size(); ++i) {
+            const auto& item = supplies.items()[i];
+            const auto& duplicate = sameSeed.items()[i];
+            check(item.position.x == duplicate.position.x && item.position.y == duplicate.position.y &&
+                seeded.canOccupy(item.position, itemRules::worldSize), "Seeded supplies are reproducible and clear of walls");
+            if (item.type == ItemType::ammo && (item.position.x < 0 || item.position.x >= 640 ||
+                item.position.y < 0 || item.position.y >= 480)) { outsideOldArea = true; }
+        }
+        check(outsideOldArea, "Ammo can spawn beyond the previous restricted area");
+    }
+
+    const auto ammoIndex = numKits;
+    player.setPosition(field.items()[ammoIndex].position);
+    const auto nearby = field.nearby(level, player);
+    check(!nearby.empty() && nearby.front().index == ammoIndex,
+        "The closest visible item comes first in the nearby list");
+    check(player.gun().update(FixedStep::interval, true, false), "Spend one round before picking up supplies");
+    check(field.pickUp(ammoIndex, level, player, inventory) && player.gun().magazineAmmo() == 16 &&
+        player.gun().reserveAmmo() == 100 && inventory.size() == 0, "Ammo adds the equipped magazine capacity to reserve");
+    advance(itemRules::ammoSpawnSteps - 1);
+    check(field.items().size() == numKits + itemRules::ammoMapLimit - 1, "Vacancies wait for the next scheduled refresh");
+    advance(1);
+    check(field.items().size() == numKits + itemRules::ammoMapLimit, "Picking up ammo allows the next refresh");
+
+    ItemField kits(0, openArena, player);
+    const auto kit = kits.items().front().position;
+    player.setPosition({kit.x + itemRules::nearbyRadius + 1, kit.y});
+    check(kits.nearby(openArena, player).empty() && !kits.pickUp(0, openArena, player, inventory),
+        "Items outside the nearby radius neither appear nor can be picked up");
+    player.setPosition({kit.x + itemRules::nearbyRadius, kit.y});
+    const auto nearbyKit = kits.nearby(openArena, player);
+    check(!nearbyKit.empty() && nearbyKit.front().index == 0 &&
+        kits.pickUp(0, openArena, player, inventory) && inventory.size() == 1 &&
+        kits.items().size() == numKits - 1, "A listed kit can be picked up at the edge of the nearby radius");
+    check(!inventory.use(0, player) && inventory.size() == 1, "Using a kit at full health leaves it in the slot");
+    player.takeDamage(40);
+    check(inventory.use(0, player) && player.health() == 60 + itemRules::healthRecovery && inventory.size() == 0,
+        "Using a kit heals and empties the selected slot");
+    for (std::size_t i = 0; i < Inventory::capacity; ++i) {
+        check(inventory.add(ItemType::health), "Each of the 20 slots holds one item");
+    }
+    player.setPosition(kits.items().front().position);
+    check(!inventory.add(ItemType::ammo) && !kits.pickUp(0, openArena, player, inventory) &&
+        kits.items().size() == numKits - 1, "A full bag leaves a kit on the ground");
+    check(inventory.use(19, player) && player.health() == player.maxHealth() && inventory.size() == 19,
+        "Healing at the last slot caps health and consumes exactly one item");
+    check(kits.pickUp(0, openArena, player, inventory) && inventory.size() == Inventory::capacity,
+        "Picking up a kit reuses the free slot");
+
+    const auto nextAmmo = field.items()[ammoIndex].position;
+    player.setPosition(nextAmmo);
+    check(field.pickUp(ammoIndex, level, player, inventory) && inventory.size() == Inventory::capacity &&
+        player.gun().reserveAmmo() == 117, "Ammo can be picked up even with a full bag");
+
+    weapon.startingAmmo = 0;
+    Gun empty(weapon);
+    empty.addReserveAmmo(weapon.magazineCapacity);
+    check(empty.reloading() && empty.magazineAmmo() == 0 && empty.reserveAmmo() == 17,
+        "An ammo pickup starts automatic reload for an empty gun");
+}
+
 void testActorDrawing() {
     check(SDL_Init(SDL_INIT_VIDEO) && TTF_Init(), SDL_GetError());
     {
         std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
-            SDL_CreateSurface(256, 192, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+            SDL_CreateSurface(960, 720, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
         check(surface != nullptr, SDL_GetError());
         std::unique_ptr<SDL_Renderer, zombie::SdlDeleter> renderer(SDL_CreateSoftwareRenderer(surface.get()));
         check(renderer != nullptr, SDL_GetError());
@@ -928,6 +1015,43 @@ void testActorDrawing() {
         drawShotAt(0.06);
         check(hasDrawing(226, 102, 7, 7) && !hasDrawing(30, 102, 180, 7),
             "The impact flash appears at the same endpoint used by hitscan");
+
+        constexpr SDL_FPoint view{960, 720};
+        constexpr SDL_FPoint firstSlot{64, 281}, lastSlot{288, 449}, nearbyRow{734, 198};
+        check(zombie::GameGraphics::inventorySlotAt(view, firstSlot) == 0 &&
+            zombie::GameGraphics::inventorySlotAt(view, lastSlot) == 19 &&
+            !zombie::GameGraphics::inventorySlotAt(view, {480, 360}) &&
+            zombie::GameGraphics::nearbyRowAt(view, nearbyRow, 1) == 0,
+            "Inventory and nearby hit targets match their panels and leave the center clear");
+        zombie::ItemField field(0, openArena, ammoDisplay);
+        ammoDisplay.setPosition(field.items().front().position);
+        const auto nearby = field.nearby(openArena, ammoDisplay);
+        zombie::Inventory bag;
+        bag.add(zombie::ItemType::health);
+        clear();
+        graphics.drawItem(renderer.get(), camera, {zombie::ItemType::health, {500, 360}});
+        graphics.drawNearbyItems(renderer.get(), resources, field, nearby, view, nearbyRow);
+        graphics.drawInventory(renderer.get(), bag, view, firstSlot);
+        graphics.drawKillCount(renderer.get(), resources, 0, 50);
+        present();
+        check(hasDrawing(490, 350, 20, 20) && hasDrawing(730, 186, 20, 20) &&
+            hasDrawing(48, 265, 32, 32) && hasDrawing(24, 94, 100, 23) &&
+            !hasDrawing(475, 355, 10, 10), "Item, nearby list, backpack and kill HUD render without covering the player");
+        const auto rowEnd = pixels(820, 187, 90, 24);
+        const auto bagTop = pixels(40, 240, 272, 10);
+        const auto bagBottom = pixels(40, 470, 272, 10);
+        const auto isPlain = [](const auto& area) {
+            return std::all_of(area.begin(), area.end(), [&](Uint32 color) { return color == area.front(); });
+        };
+        check(isPlain(rowEnd) && isPlain(bagTop) && isPlain(bagBottom),
+            "The nearby row has no action prompt and the bag has no header or footer text");
+        const auto beforeKills = pixels(24, 94, 100, 23);
+        clear();
+        graphics.drawKillCount(renderer.get(), resources, 3, 50);
+        graphics.drawPausedStats(renderer.get(), resources, ammoDisplay, 3, 50, view);
+        present();
+        check(pixels(24, 94, 100, 23) != beforeKills && hasDrawing(320, 324, 320, 20),
+            "Kill HUD changes and pause summary renders above the buttons");
     }
     TTF_Quit();
     SDL_Quit();
@@ -1500,6 +1624,7 @@ int main() {
         testWeaponModel();
         testGunTiming();
         testHitscan();
+        testItems();
         testActorDrawing();
         testInput();
         std::cout << "Input passed" << std::endl;

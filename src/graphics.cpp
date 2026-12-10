@@ -29,6 +29,36 @@ Sprite loadSprite(Resources& resources, const std::string& path, SDL_FRect sourc
     }
     return {texture, source};
 }
+
+constexpr std::size_t inventoryColumns = 5;
+constexpr float slotSize = 48, slotStride = 56;
+constexpr float inventoryPadding = 16;
+constexpr SDL_Color panelColor{17, 26, 28, 244};
+constexpr SDL_Color accentColor{221, 201, 136, 255};
+
+SDL_FRect inventoryPanel(SDL_FPoint view) {
+    constexpr auto rows = (Inventory::capacity + inventoryColumns - 1) / inventoryColumns;
+    constexpr float width = (inventoryColumns - 1) * slotStride + slotSize + inventoryPadding * 2;
+    constexpr float height = (rows - 1) * slotStride + slotSize + inventoryPadding * 2;
+    return {24, (view.y - height) / 2, width, height};
+}
+
+SDL_FRect inventorySlot(SDL_FRect panel, std::size_t index) {
+    return {panel.x + inventoryPadding + static_cast<float>(index % inventoryColumns) * slotStride,
+        panel.y + inventoryPadding + static_cast<float>(index / inventoryColumns) * slotStride, slotSize, slotSize};
+}
+
+SDL_FRect nearbyRow(SDL_FPoint view, std::size_t index) {
+    return {view.x - 248, 183 + static_cast<float>(index) * 36, 208, 32};
+}
+
+std::string ammoText(const Player& player) {
+    return std::to_string(player.gun().magazineAmmo()) + " / " + std::to_string(player.gun().reserveAmmo());
+}
+
+std::string killText(int kills, int target) {
+    return "击杀 " + std::to_string(kills) + " / " + std::to_string(target);
+}
 }
 
 SpriteId actorSprite(ActorType actor, VisualState state) {
@@ -82,8 +112,20 @@ void GameGraphics::load(Resources& resources) {
     if (atlas.source.w != 160 || atlas.source.h != 64) {
         throw std::runtime_error("images/atlas.png must be 160x64 (5 columns x 2 rows of 32x32)");
     }
-    for (size_t i = 0; i < sprites_.size(); ++i) {
-        sprites_[i] = {atlas.texture, {static_cast<float>((i % 5) * 32), static_cast<float>((i / 5) * 32), 32, 32}};
+    constexpr std::array<unsigned, static_cast<std::size_t>(SpriteId::count)> atlasCells{
+        0, 1, 2, 3, 4, 5, 8, 9
+    };
+    for (std::size_t i = 0; i < atlasCells.size(); ++i) {
+        const auto cell = atlasCells[i];
+        sprites_[i] = {atlas.texture, {static_cast<float>((cell % 5) * 32),
+            static_cast<float>((cell / 5) * 32), 32, 32}};
+    }
+    const std::array itemArt{
+        std::pair{ItemType::ammo, SDL_FRect{32, 32, 32, 32}},
+        std::pair{ItemType::health, SDL_FRect{64, 32, 32, 32}}
+    };
+    for (const auto& [type, source] : itemArt) {
+        itemSprites_[static_cast<std::size_t>(type)] = loadSprite(resources, "images/atlas.png", source);
     }
     playerTorso_ = loadSprite(resources, "images/player_parts.png", {166, 172, 346, 303});
     zombieTorso_ = loadSprite(resources, "images/zombie_torso.png", {220, 280, 824, 704});
@@ -191,13 +233,88 @@ void GameGraphics::drawPlayerHealth(SDL_Renderer* renderer, Resources& resources
 
 void GameGraphics::drawPlayerAmmo(SDL_Renderer* renderer, Resources& resources, const Player& player) {
     const auto& gun = player.gun();
-    auto text = std::to_string(gun.magazineAmmo()) + " / " + std::to_string(gun.reserveAmmo());
+    auto text = ammoText(player);
     if (player.ammo() == 0) { text += "  弹药耗尽"; }
     const SDL_Color color = gun.reloading() ? SDL_Color{238, 183, 92, 255} : SDL_Color{245, 230, 200, 255};
     playerAmmo_.set(renderer, resources.font("images/ui.ttf", 18), text, color);
     const SDL_FRect icon{26, 64, 20, 20};
-    sprite(SpriteId::ammo).draw(renderer, icon);
+    itemSprites_[static_cast<std::size_t>(ItemType::ammo)].draw(renderer, icon);
     playerAmmo_.draw(renderer, 52, icon.y + (icon.h - playerAmmo_.height()) / 2);
+}
+
+void GameGraphics::drawKillCount(SDL_Renderer* renderer, Resources& resources, int kills, int target) {
+    killCount_.set(renderer, resources.font("images/ui.ttf", 18), killText(kills, target));
+    killCount_.draw(renderer, 24, 94);
+}
+
+void GameGraphics::drawPausedStats(SDL_Renderer* renderer, Resources& resources, const Player& player,
+    int kills, int target, SDL_FPoint viewSize) {
+    pausedStats_.set(renderer, resources.font("images/ui.ttf", 16),
+        "血量 " + std::to_string(player.health()) + "/" + std::to_string(player.maxHealth()) +
+        "     弹匣 / 备弹 " + ammoText(player) + "     " + killText(kills, target), accentColor);
+    pausedStats_.draw(renderer, (viewSize.x - pausedStats_.width()) / 2, viewSize.y / 2 - 36);
+}
+
+void GameGraphics::drawItem(SDL_Renderer* renderer, const Camera& camera, const WorldItem& item) const {
+    const auto rect = camera.worldToScreen(item.bounds());
+    fill(renderer, rect, {16, 24, 27, 210});
+    itemSprites_.at(static_cast<std::size_t>(item.type)).draw(renderer, rect);
+}
+
+std::optional<std::size_t> GameGraphics::inventorySlotAt(SDL_FPoint viewSize, SDL_FPoint mouse) {
+    const auto panel = inventoryPanel(viewSize);
+    for (std::size_t i = 0; i < Inventory::capacity; ++i) {
+        const auto rect = inventorySlot(panel, i);
+        if (SDL_PointInRectFloat(&mouse, &rect)) { return i; }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::size_t> GameGraphics::nearbyRowAt(SDL_FPoint viewSize, SDL_FPoint mouse, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto rect = nearbyRow(viewSize, i);
+        if (SDL_PointInRectFloat(&mouse, &rect)) { return i; }
+    }
+    return std::nullopt;
+}
+
+void GameGraphics::drawNearbyItems(SDL_Renderer* renderer, Resources& resources, const ItemField& field,
+    const std::vector<NearbyItem>& nearby, SDL_FPoint viewSize, SDL_FPoint mouse) {
+    if (nearby.empty()) { return; }
+    auto* font = resources.font("images/ui.ttf", 16);
+    const auto first = nearbyRow(viewSize, 0);
+    const auto last = nearbyRow(viewSize, nearby.size() - 1);
+    fill(renderer, {first.x - 12, first.y - 39, first.w + 24, last.y + last.h - first.y + 51}, panelColor);
+    nearbyTitle_.set(renderer, font, "附近物品", accentColor);
+    nearbyTitle_.draw(renderer, first.x, first.y - 30);
+    const auto hovered = nearbyRowAt(viewSize, mouse, nearby.size());
+    nearbyLabels_.resize(nearby.size());
+    for (std::size_t i = 0; i < nearby.size(); ++i) {
+        const auto& entry = nearby[i];
+        const auto& item = field.items()[entry.index];
+        const auto row = nearbyRow(viewSize, i);
+        fill(renderer, row, hovered == i ? SDL_Color{64, 78, 70, 255} : SDL_Color{32, 44, 45, 255});
+        itemSprites_.at(static_cast<std::size_t>(item.type)).draw(renderer, {row.x + 5, row.y + 4, 24, 24});
+        auto& label = nearbyLabels_[i];
+        label.set(renderer, font, itemName(item.type));
+        label.draw(renderer, row.x + 38, row.y + (row.h - label.height()) / 2);
+    }
+}
+
+void GameGraphics::drawInventory(SDL_Renderer* renderer, const Inventory& inventory,
+    SDL_FPoint viewSize, SDL_FPoint mouse) const {
+    const auto panel = inventoryPanel(viewSize);
+    const auto hovered = inventorySlotAt(viewSize, mouse);
+    fill(renderer, panel, panelColor);
+    const auto& slots = inventory.slots();
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        const auto rect = inventorySlot(panel, i);
+        fill(renderer, rect, hovered == i ? accentColor : SDL_Color{72, 89, 84, 255});
+        fill(renderer, {rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2}, {33, 47, 47, 255});
+        if (slots[i]) {
+            itemSprites_.at(static_cast<std::size_t>(*slots[i])).draw(renderer, {rect.x + 8, rect.y + 8, 32, 32});
+        }
+    }
 }
 
 void GameGraphics::drawShot(SDL_Renderer* renderer, const Camera& camera, const ShotEffect& shot) const {

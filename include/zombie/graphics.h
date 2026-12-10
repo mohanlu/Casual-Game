@@ -1,6 +1,7 @@
 #pragma once
 
 #include "zombie/resources.h"
+#include "zombie/item.h"
 #include <array>
 
 namespace zombie {
@@ -12,7 +13,7 @@ struct ShotEffect;
 namespace arena { class Layout; }
 
 enum class SpriteId { player, playerHurt, playerDead, zombie, zombieHurt, zombieDead,
-    ammo, health, ground, wall, count };
+    ground, wall, count };
 enum class ActorType { player, zombie };
 enum class VisualState { normal, hurt, dead };
 SpriteId actorSprite(ActorType actor, VisualState state);
@@ -50,14 +51,28 @@ public:
     void drawPlayer(SDL_Renderer* renderer, Resources& resources, const Camera& camera, const Player& player) const;
     void drawPlayerHealth(SDL_Renderer* renderer, Resources& resources, const Player& player);
     void drawPlayerAmmo(SDL_Renderer* renderer, Resources& resources, const Player& player);
+    void drawKillCount(SDL_Renderer* renderer, Resources& resources, int kills, int target);
+    void drawPausedStats(SDL_Renderer* renderer, Resources& resources, const Player& player,
+        int kills, int target, SDL_FPoint viewSize);
+    void drawItem(SDL_Renderer* renderer, const Camera& camera, const WorldItem& item) const;
+    void drawNearbyItems(SDL_Renderer* renderer, Resources& resources, const ItemField& field,
+        const std::vector<NearbyItem>& nearby, SDL_FPoint viewSize, SDL_FPoint mouse);
+    void drawInventory(SDL_Renderer* renderer, const Inventory& inventory, SDL_FPoint viewSize, SDL_FPoint mouse) const;
+    static std::optional<std::size_t> inventorySlotAt(SDL_FPoint viewSize, SDL_FPoint mouse);
+    static std::optional<std::size_t> nearbyRowAt(SDL_FPoint viewSize, SDL_FPoint mouse, std::size_t count);
     void drawShot(SDL_Renderer* renderer, const Camera& camera, const ShotEffect& shot) const;
 
 private:
     std::array<Sprite, static_cast<size_t>(SpriteId::count)> sprites_{};
+    std::array<Sprite, static_cast<size_t>(ItemType::count)> itemSprites_{};
     Sprite playerTorso_;
     Sprite zombieTorso_;
     TextLabel playerHealth_;
     TextLabel playerAmmo_;
+    TextLabel killCount_;
+    TextLabel pausedStats_;
+    TextLabel nearbyTitle_;
+    std::vector<TextLabel> nearbyLabels_;
 };
 
 } // namespace zombie

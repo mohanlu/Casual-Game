@@ -31,12 +31,20 @@ bool Gun::startReload() {
     return true;
 }
 
+void Gun::addReserveAmmo(int rounds) {
+    if (rounds > 0) {
+        reserveAmmo_ += rounds;
+        if (magazineAmmo_ == 0) { startReload(); }
+    }
+}
+
 bool Gun::update(double deltaTime, bool fireRequested, bool reloadPressed) {
     shotCooldown_ = advanceTimer(shotCooldown_, deltaTime);
     if (reloading()) {
         reloadRemaining_ = advanceTimer(reloadRemaining_, deltaTime);
         if (reloading()) { return false; }
-        const int rounds = std::min(attributes_.magazineCapacity - magazineAmmo_, reserveAmmo_);
+        const auto rounds = static_cast<int>(std::min<std::int64_t>(
+            attributes_.magazineCapacity - magazineAmmo_, reserveAmmo_));
         magazineAmmo_ += rounds;
         reserveAmmo_ -= rounds;
     }

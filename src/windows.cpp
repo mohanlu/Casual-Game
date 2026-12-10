@@ -218,11 +218,7 @@ void Windows::update(double deltaTime) {
     // 用移动后的镜头换算人物朝向。
     updateViewport();
     camera_.follow(player_->position(), viewWidth_, viewHeight_);
-    float windowX = 0, windowY = 0;
-    SDL_GetMouseState(&windowX, &windowY);
-    SDL_FPoint mouse;
-    require(SDL_RenderCoordinatesFromWindow(renderer_.get(), windowX, windowY, &mouse.x, &mouse.y),
-        "Aim coordinates");
+    const auto mouse = mousePosition();
     player_->aimAt(camera_.screenToWorld(mouse));
 
     for (auto& shot : shots_) { shot.remaining -= deltaTime; }
@@ -234,7 +230,40 @@ void Windows::update(double deltaTime) {
         shots_.push_back(resolveShot(*player_, arena_, zombies_));
     }
     zombies_.update(*player_, deltaTime, arena_);
-    if (player_->health() == 0) { finishGame(false); }
+    if (player_->health() == 0) {
+        finishGame(false);
+        return;
+    }
+    itemField_.step(arena_, *player_);
+    if (input_.key(SDL_SCANCODE_E).pressed) { inventoryOpen_ = !inventoryOpen_; }
+    if (input_.key(SDL_SCANCODE_F).pressed) { interactWithItems(mouse); }
+}
+
+void Windows::interactWithItems(SDL_FPoint mouse) {
+    const SDL_FPoint view{viewWidth_, viewHeight_};
+    if (inventoryOpen_) {
+        if (const auto slot = GameGraphics::inventorySlotAt(view, mouse)) {
+            inventory_.use(*slot, *player_);
+            return;
+        }
+    }
+    const auto nearby = itemField_.nearby(arena_, *player_);
+    if (const auto row = GameGraphics::nearbyRowAt(view, mouse, nearby.size())) {
+        itemField_.pickUp(nearby[*row].index, arena_, *player_, inventory_);
+        return;
+    }
+    for (const auto& entry : nearby) {
+        if (itemField_.pickUp(entry.index, arena_, *player_, inventory_)) { return; }
+    }
+}
+
+SDL_FPoint Windows::mousePosition() const {
+    float windowX = 0, windowY = 0;
+    SDL_GetMouseState(&windowX, &windowY);
+    SDL_FPoint mouse;
+    require(SDL_RenderCoordinatesFromWindow(renderer_.get(), windowX, windowY, &mouse.x, &mouse.y),
+        "Game mouse coordinates");
+    return mouse;
 }
 
 void Windows::updateViewport() {
@@ -251,6 +280,7 @@ void Windows::render() {
         // 每帧使用最新玩家位置及可视尺寸，窗口缩放后仍保持玩家居中。
         if (player_) { camera_.follow(player_->position(), viewWidth_, viewHeight_); }
         graphics_->drawArena(renderer_.get(), camera_, {viewWidth_, viewHeight_}, arena_);
+        for (const auto& item : itemField_.items()) { graphics_->drawItem(renderer_.get(), camera_, item); }
         for (const auto& enemy : zombies_.members()) { graphics_->drawZombie(renderer_.get(), camera_, enemy); }
         if (player_) {
             graphics_->drawPlayer(renderer_.get(), *resources_, camera_, *player_);
@@ -261,6 +291,16 @@ void Windows::render() {
     if (flow_.state() == GameState::Playing && player_) {
         graphics_->drawPlayerHealth(renderer_.get(), *resources_, *player_);
         graphics_->drawPlayerAmmo(renderer_.get(), *resources_, *player_);
+        graphics_->drawKillCount(renderer_.get(), *resources_, zombies_.killedCount(), flow_.zombieTarget());
+        const SDL_FPoint view{viewWidth_, viewHeight_};
+        const auto mouse = mousePosition();
+        graphics_->drawNearbyItems(renderer_.get(), *resources_, itemField_, itemField_.nearby(arena_, *player_),
+            view, mouse);
+        if (inventoryOpen_) { graphics_->drawInventory(renderer_.get(), inventory_, view, mouse); }
+    }
+    if (flow_.state() == GameState::Paused && page_ == MenuPage::Default && player_) {
+        graphics_->drawPausedStats(renderer_.get(), *resources_, *player_, zombies_.killedCount(),
+            flow_.zombieTarget(), {viewWidth_, viewHeight_});
     }
     require(SDL_RenderPresent(renderer_.get()), "Render present");
 }
@@ -269,6 +309,9 @@ void Windows::shutdown() {
     running_ = false;
     shots_.clear();
     zombies_ = {};
+    itemField_ = {};
+    inventory_ = {};
+    inventoryOpen_ = false;
     player_.reset();
     menu_.reset();
     graphics_.reset();
@@ -321,6 +364,9 @@ void Windows::applyAction(MenuAction action) {
             SDL_Log("%s", seedLabel.c_str());
             player_ = std::make_unique<Player>();
             zombies_ = ZombieGroup(flow_.zombieTarget(), *seed, arena_);
+            itemField_ = ItemField(*seed, arena_, *player_);
+            inventory_ = {};
+            inventoryOpen_ = false;
             shots_.clear();
             clock_.startNewGame();
         }
@@ -332,6 +378,9 @@ void Windows::applyAction(MenuAction action) {
         if (changed) {
             shots_.clear();
             zombies_ = {};
+            itemField_ = {};
+            inventory_ = {};
+            inventoryOpen_ = false;
             player_.reset();
         }
         break;

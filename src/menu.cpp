@@ -32,7 +32,7 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
     const char* title = "ZOMBIE GAME";
     const char* subtitle = "废墟之中，继续生存";
     switch (state) {
-    case GameState::Playing: title = "生存行动"; subtitle = "避开僵尸 · 按 Esc / 空格 / P 暂停"; break;
+    case GameState::Playing: title = "生存行动";  break;
     case GameState::Paused: title = "PAUSED"; subtitle = "游戏已暂停"; break;
     case GameState::Victory: title = "VICTORY"; subtitle = "本局结束"; break;
     case GameState::Defeat: title = "DEFEAT"; subtitle = "本局结束"; break;
@@ -44,7 +44,7 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
     eyebrow_.set(renderer, small, "生存行动  /  DEMO 01", accent);
     title_.set(renderer, large, title, accent);
     subtitle_.set(renderer, regular, subtitle, {186, 194, 187, 255});
-    footer_.set(renderer, small, state == GameState::Playing ? "WASD 移动 · 左键射击 · R 换弹" : "",
+    footer_.set(renderer, small,"",
         {139, 150, 145, 255});
     auto add = [&](const char* text, MenuAction action) {
         Button button;
@@ -76,6 +76,8 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
         binding("Esc / 空格 / P", "暂停 / 继续游戏");
         binding("鼠标左键", "单击射击 / 按住连射");
         binding("R", "换弹");
+        binding("E", "打开 / 关闭背包");
+        binding("F", "拾取 / 使用道具");
         binding("Esc", "返回上一级");
         binding("W", "向上");
         binding("S", "向下");

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "zombie/weapon_model.h"
+#include <cstdint>
 
 namespace zombie {
 
@@ -24,7 +25,8 @@ public:
     // 推进冷却和换弹，返回本逻辑步是否实际开了一枪。
     bool update(double deltaTime, bool fireRequested, bool reloadPressed);
     int magazineAmmo() const { return magazineAmmo_; }
-    int reserveAmmo() const { return reserveAmmo_; }
+    std::int64_t reserveAmmo() const { return reserveAmmo_; }
+    void addReserveAmmo(int rounds);
     bool reloading() const { return reloadRemaining_ > 0; }
     const GunAttributes& attributes() const { return attributes_; }
     const WeaponModel& model() const { return model_; }
@@ -36,7 +38,7 @@ private:
     GunAttributes attributes_;
     WeaponModel model_;
     int magazineAmmo_ = 0;
-    int reserveAmmo_ = 0;
+    std::int64_t reserveAmmo_ = 0;
     double shotCooldown_ = 0;
     double reloadRemaining_ = 0;
 };

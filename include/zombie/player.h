@@ -20,11 +20,12 @@ public:
         const GunAttributes& gunAttributes = {});
     void update(double deltaTime, const arena::Layout& layout, arena::SolidActors actors = {}) override;
     void takeContactDamage(int damage, SDL_FPoint direction);
+    bool heal(int amount);
     // 人物朝向世界坐标目标；目标与中心重合时保留原朝向。
     void aimAt(SDL_FPoint target);
     ActorType actorType() const override { return ActorType::player; }
     // 获取剩余弹药数量。
-    int ammo() const { return gun_.magazineAmmo() + gun_.reserveAmmo(); }
+    std::int64_t ammo() const { return gun_.magazineAmmo() + gun_.reserveAmmo(); }
     Gun& gun() { return gun_; }
     const Gun& gun() const { return gun_; }
     const WeaponModel& weaponModel() const { return gun_.model(); }
