@@ -3,6 +3,7 @@
 #include "zombie/game_clock.h"
 #include "zombie/arena.h"
 #include "zombie/input.h"
+#include "zombie/item.h"
 #include "zombie/resources.h"
 #include "zombie/graphics.h"
 #include "zombie/menu.h"
@@ -35,6 +36,8 @@ private:
     void editSeed(std::string_view digits);
     void handleGameEvent(const SDL_Event& event); // 处理游戏快捷键及后续角色操作。
     void update(double deltaTime);
+    void interactWithItems(SDL_FPoint mouse);
+    SDL_FPoint mousePosition() const;
     void advanceClock(Uint64 now);
     void render();
     void updateViewport();
@@ -52,6 +55,8 @@ private:
     std::unique_ptr<Menu> menu_;
     std::unique_ptr<Player> player_;
     ZombieGroup zombies_;
+    ItemField itemField_;
+    Inventory inventory_;
     std::vector<SDL_FRect> zombieBounds_;
     std::vector<ShotEffect> shots_;
     std::optional<std::uint32_t> launchSeed_;
@@ -71,6 +76,7 @@ private:
     bool focused_ = true;
     bool minimized_ = false;
     bool vsync_ = false;
+    bool inventoryOpen_ = false;
     float viewWidth_ = 960, viewHeight_ = 720;
 };
 

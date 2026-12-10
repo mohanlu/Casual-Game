@@ -39,6 +39,12 @@ void Player::update(double deltaTime, const arena::Layout& layout, arena::SolidA
     contactCooldown_ = contactCooldown_ <= deltaTime + 1e-12 ? 0 : contactCooldown_ - deltaTime;
 }
 
+bool Player::heal(int amount) {
+    if (amount <= 0 || health_ <= 0 || health_ >= maxHealth_) { return false; }
+    health_ += std::min(amount, maxHealth_ - health_);
+    return true;
+}
+
 void Player::takeContactDamage(int damage, SDL_FPoint direction) {
     if (damage <= 0 || health() == 0 || contactCooldown_ > 0) { return; }
     takeDamage(damage);

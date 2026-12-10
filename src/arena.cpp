@@ -10,7 +10,7 @@ namespace {
 
 constexpr std::array<SDL_FRect, 2> reservedAreas{{
     {playerSpawn.x - tileSize, playerSpawn.y - tileSize, tileSize * 2, tileSize * 2},
-    {ammoSpawnArea.x, ammoSpawnArea.y, tileSize * 2, tileSize * 2},
+    {0, 0, tileSize * 2, tileSize * 2}, // 保留原地图中的开阔地。
 }};
 
 float moveAlongAxis(const std::vector<SDL_FRect>& walls, SolidActors actors, float center, float crossCenter,

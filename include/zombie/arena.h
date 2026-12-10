@@ -14,7 +14,6 @@ inline constexpr float tileSize = 64;
 inline constexpr SDL_FRect bounds{-128, -128, 1280, 960};
 inline constexpr SDL_FPoint playerSpawn{320, 240};
 inline constexpr SDL_Rect zombieSpawnArea{620, 0, 384, 480};
-inline constexpr SDL_Rect ammoSpawnArea{0, 0, 640, 480}; // 右、下边缘不含在内。
 
 struct SolidActors {
     const SDL_FRect* bounds = nullptr;
