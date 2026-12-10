@@ -53,6 +53,7 @@ private:
     std::unique_ptr<Player> player_;
     ZombieGroup zombies_;
     std::vector<SDL_FRect> zombieBounds_;
+    std::vector<ShotEffect> shots_;
     std::optional<std::uint32_t> launchSeed_;
     arena::Layout arena_;
     Camera camera_;

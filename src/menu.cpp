@@ -44,7 +44,7 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
     eyebrow_.set(renderer, small, "生存行动  /  DEMO 01", accent);
     title_.set(renderer, large, title, accent);
     subtitle_.set(renderer, regular, subtitle, {186, 194, 187, 255});
-    footer_.set(renderer, small, state == GameState::Playing ? "WASD 移动 · 鼠标瞄准" : "",
+    footer_.set(renderer, small, state == GameState::Playing ? "WASD 移动 · 左键射击 · R 换弹" : "",
         {139, 150, 145, 255});
     auto add = [&](const char* text, MenuAction action) {
         Button button;
@@ -74,7 +74,8 @@ void Menu::rebuild(GameState state, Resources& resources, SDL_Renderer* renderer
             controlDescriptions_.push_back(std::move(descriptionLabel));
         };
         binding("Esc / 空格 / P", "暂停 / 继续游戏");
-        binding("鼠标左键（按住）", "点击/单发射击(连发)");
+        binding("鼠标左键", "单击射击 / 按住连射");
+        binding("R", "换弹");
         binding("Esc", "返回上一级");
         binding("W", "向上");
         binding("S", "向下");

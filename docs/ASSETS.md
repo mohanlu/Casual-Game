@@ -23,7 +23,7 @@ model.muzzle = {24, 3};       // 枪口在显示矩形内的位置
 player.setWeaponModel(model);
 ```
 
-`Player::weaponMuzzlePosition()` 返回随玩家位置和朝向更新的世界坐标，供后续射击使用。
+`Player::weaponMuzzlePosition()` 返回随玩家位置和朝向更新的世界坐标，用于射程终点、枪口闪光和弹道绘制。
 
 ## 图集与资源分发
 

@@ -8,6 +8,7 @@ namespace zombie {
 class Camera;
 class Player;
 class Zombie;
+struct ShotEffect;
 namespace arena { class Layout; }
 
 enum class SpriteId { player, playerHurt, playerDead, zombie, zombieHurt, zombieDead,
@@ -48,12 +49,15 @@ public:
     void drawZombie(SDL_Renderer* renderer, const Camera& camera, const Zombie& zombie) const;
     void drawPlayer(SDL_Renderer* renderer, Resources& resources, const Camera& camera, const Player& player) const;
     void drawPlayerHealth(SDL_Renderer* renderer, Resources& resources, const Player& player);
+    void drawPlayerAmmo(SDL_Renderer* renderer, Resources& resources, const Player& player);
+    void drawShot(SDL_Renderer* renderer, const Camera& camera, const ShotEffect& shot) const;
 
 private:
     std::array<Sprite, static_cast<size_t>(SpriteId::count)> sprites_{};
     Sprite playerTorso_;
     Sprite zombieTorso_;
     TextLabel playerHealth_;
+    TextLabel playerAmmo_;
 };
 
 } // namespace zombie

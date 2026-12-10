@@ -214,11 +214,6 @@ void Windows::update(double deltaTime) {
     player_->setMoveDirection(input_.movementDirection());
     zombies_.collectCollisionBounds(zombieBounds_);
     player_->update(deltaTime, arena_, {zombieBounds_.data(), zombieBounds_.size()});
-    zombies_.update(*player_, deltaTime, arena_);
-    if (player_->health() == 0) {
-        finishGame(false);
-        return;
-    }
 
     // 用移动后的镜头换算人物朝向。
     updateViewport();
@@ -229,6 +224,17 @@ void Windows::update(double deltaTime) {
     require(SDL_RenderCoordinatesFromWindow(renderer_.get(), windowX, windowY, &mouse.x, &mouse.y),
         "Aim coordinates");
     player_->aimAt(camera_.screenToWorld(mouse));
+
+    for (auto& shot : shots_) { shot.remaining -= deltaTime; }
+    shots_.erase(std::remove_if(shots_.begin(), shots_.end(), [](const ShotEffect& shot) {
+        return shot.remaining <= 0;
+    }), shots_.end());
+    const auto& trigger = input_.mouseButton(SDL_BUTTON_LEFT);
+    if (player_->gun().update(deltaTime, trigger.pressed || trigger.held, input_.key(SDL_SCANCODE_R).pressed)) {
+        shots_.push_back(resolveShot(*player_, arena_, zombies_));
+    }
+    zombies_.update(*player_, deltaTime, arena_);
+    if (player_->health() == 0) { finishGame(false); }
 }
 
 void Windows::updateViewport() {
@@ -249,16 +255,19 @@ void Windows::render() {
         if (player_) {
             graphics_->drawPlayer(renderer_.get(), *resources_, camera_, *player_);
         }
+        for (const auto& shot : shots_) { graphics_->drawShot(renderer_.get(), camera_, shot); }
     }
     menu_->draw(renderer_.get());
     if (flow_.state() == GameState::Playing && player_) {
         graphics_->drawPlayerHealth(renderer_.get(), *resources_, *player_);
+        graphics_->drawPlayerAmmo(renderer_.get(), *resources_, *player_);
     }
     require(SDL_RenderPresent(renderer_.get()), "Render present");
 }
 
 void Windows::shutdown() {
     running_ = false;
+    shots_.clear();
     zombies_ = {};
     player_.reset();
     menu_.reset();
@@ -312,6 +321,7 @@ void Windows::applyAction(MenuAction action) {
             SDL_Log("%s", seedLabel.c_str());
             player_ = std::make_unique<Player>();
             zombies_ = ZombieGroup(flow_.zombieTarget(), *seed, arena_);
+            shots_.clear();
             clock_.startNewGame();
         }
         break;
@@ -320,6 +330,7 @@ void Windows::applyAction(MenuAction action) {
     case MenuAction::MainMenu:
         changed = flow_.returnToMainMenu();
         if (changed) {
+            shots_.clear();
             zombies_ = {};
             player_.reset();
         }
