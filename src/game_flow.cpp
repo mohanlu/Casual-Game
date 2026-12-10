@@ -21,9 +21,15 @@ bool GameFlow::resume() {
     enter(GameState::Playing);
     return true;
 }
-bool GameFlow::finishGame(bool won) {
+bool GameFlow::resolveRound(int playerHealth, int spawnedCount, bool zombiesRemain) {
     if (state_ != GameState::Playing) { return false; }
-    enter(won ? GameState::Victory : GameState::Defeat);
+    if (playerHealth <= 0) {
+        enter(GameState::Defeat);
+    } else if (spawnedCount >= zombieTarget_ && !zombiesRemain) {
+        enter(GameState::Victory);
+    } else {
+        return false;
+    }
     return true;
 }
 bool GameFlow::returnToMainMenu() {

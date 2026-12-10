@@ -34,6 +34,25 @@ void testClock() {
         }
         check(count == 120, "Render rate changed logic rate");
     }
+    for (int fps : {30, 60, 144}) {
+        using namespace zombie;
+        FixedStep clock;
+        Player player({-100, 700});
+        player.setMoveDirection({1, 0});
+        ZombieGroup enemies(50, 0, openArena);
+        int movingSteps = 0;
+        for (int frame = 0; frame < fps * 8; ++frame) {
+            clock.advance(1.0 / fps, [&](double dt) {
+                if (movingSteps < 60) {
+                    player.update(dt, openArena);
+                    ++movingSteps;
+                }
+                enemies.update(player, dt, openArena);
+            });
+        }
+        check(std::abs(player.position().x - 80) < 0.001f && enemies.spawnedCount() == 7,
+            "Movement and the eight-second spawn are identical at simulated 30, 60 and 144 FPS");
+    }
     zombie::FixedStep clock;
     int count = 0;
     clock.advance(5, [&](double) { ++count; });
@@ -341,17 +360,21 @@ void testZombieSpawning() {
     Player player;
     const auto& area = arena::zombieSpawnArea;
     for (const int cap : {50, 100, 200}) {
+        GameFlow flow;
+        check(flow.startGame(cap), "Use the selected target for the round");
         ZombieGroup group(cap, 0, layout);
         check(group.spawnedCount() == 6 && group.members().size() == 6, "The opening wave counts toward the cap");
         for (std::size_t i = 0; i < group.members().size(); ++i) { group.member(i).takeDamage(100); }
         group.update(player, 7.99, layout);
         check(group.spawnedCount() == 6 && group.members().empty(), "Deaths remove only living members and do not reset the count");
+        check(!flow.resolveRound(100, group.spawnedCount(), false), "Clearing the opening wave does not win");
         float firstSpawnX = 0;
         bool changedColumn = false;
         for (int expected = 7; expected <= cap; ++expected) {
             group.update(player, expected == 7 ? 0.01 : 8.0, layout);
             check(group.spawnedCount() == expected && group.members().size() == 1,
                 "Later waves spawn one at a time from the remaining lifetime quota");
+            check(!flow.resolveRound(100, group.spawnedCount(), true), "A living enemy keeps the round open");
             const auto& enemy = group.members().front();
             const auto position = enemy.position();
             check(position.x >= area.x && position.x < area.x + area.w && position.y >= area.y &&
@@ -364,6 +387,8 @@ void testZombieSpawning() {
         check(changedColumn, "Later spawns are distributed across multiple x positions");
         group.update(player, 16, layout);
         check(group.members().empty() && group.spawnedCount() == cap, "No spawn can exceed the selected lifetime cap");
+        check(flow.resolveRound(player.health(), group.spawnedCount(), !group.members().empty()) &&
+            flow.state() == GameState::Victory, "All three quotas can legitimately trigger victory");
     }
 
     ZombieGroup unoccupied(50, 0, layout), occupied(50, 0, layout);
@@ -393,6 +418,13 @@ void testZombieSpawning() {
     clock.setRunning(true);
     clock.advanceTo(20'250'000'000, tick);
     check(paused.spawnedCount() == 7, "Resuming preserves the remaining quarter second until the next spawn");
+
+    Player observer({-100, 700});
+    ZombieGroup crowded(200, 0, openArena);
+    for (int i = 0; i < 240 && crowded.spawnedCount() < 200; ++i) { crowded.update(observer, 8, openArena); }
+    crowded.update(observer, FixedStep::interval, openArena);
+    check(crowded.members().size() == 200 && crowded.killedCount() == 0,
+        "The maximum live population updates without exceeding its quota");
 }
 
 void testZombieSeparation() {
@@ -1213,7 +1245,7 @@ void testPauseSettingsFlow() {
 
 void testResultKeys() {
     using S = zombie::GameState;
-    const std::array<S, 4> expected{S::Victory, S::Playing, S::Playing, S::Paused};
+    const std::array<S, 4> expected{S::Playing, S::Playing, S::Playing, S::Paused};
     for (int scenario = 0; scenario < 4; ++scenario) {
         zombie::Windows window;
         std::thread events([scenario] {
@@ -1253,15 +1285,13 @@ void testResultKeys() {
             }
             key(SDL_SCANCODE_RETURN);
             if (scenario == 3) { key(SDL_SCANCODE_P); }
-            if (scenario == 0) { key(SDL_SCANCODE_V); key(SDL_SCANCODE_X); }
-            else if (scenario == 1) { key(SDL_SCANCODE_X); } // 实战失败由血量触发。
             else { key(SDL_SCANCODE_V, scenario == 2); key(SDL_SCANCODE_X, scenario == 2); }
             e.type = SDL_EVENT_QUIT;
             SDL_PushEvent(&e);
         });
         const int result = window.run();
         events.join();
-        check(result == 0 && window.state() == expected[scenario], "Result key state and repeat guards");
+        check(result == 0 && window.state() == expected[scenario], "Temporary result hotkeys do not end a round");
     }
 }
 
@@ -1296,18 +1326,103 @@ void testSettings() {
 void testGameFlow() {
     zombie::GameFlow flow;
     using S = zombie::GameState;
-    check(flow.state() == S::MainMenu && !flow.resume() && !flow.finishGame(true), "Initial state guards");
+    check(flow.state() == S::MainMenu && !flow.resume() && !flow.resolveRound(100, 50, false), "Initial state guards");
     check(flow.startGame() && flow.state() == S::Playing, "Start game");
     flow.update(1);
-    check(flow.pause() && !flow.finishGame(false), "Pause transition");
+    check(flow.pause() && !flow.resolveRound(0, 50, false), "Pause transition");
     flow.update(10);
     check(flow.playTime() == 1, "Pause must freeze world time");
-    check(flow.resume() && flow.finishGame(true) && flow.state() == S::Victory, "Victory transition");
+    check(flow.resume() && flow.resolveRound(100, 50, false) && flow.state() == S::Victory, "Victory transition");
     flow.update(10);
-    check(!flow.resume() && !flow.pause() && flow.playTime() == 1, "Victory must stay frozen");
-    check(flow.returnToMainMenu() && flow.startGame() && flow.playTime() == 0, "Fresh session");
-    check(flow.finishGame(false) && flow.state() == S::Defeat && !flow.resume(), "Defeat transition");
-    check(flow.returnToMainMenu(), "Return after defeat");
+    check(!flow.resume() && !flow.pause() && !flow.resolveRound(0, 50, false) &&
+        flow.playTime() == 1, "Victory must stay frozen");
+    check(flow.returnToMainMenu() && flow.startGame(100) && flow.zombieTarget() == 100 &&
+        flow.playTime() == 0 && !flow.resolveRound(100, 50, false), "Fresh session resets time and uses the new target");
+    check(flow.resolveRound(0, 100, false) && flow.state() == S::Defeat && !flow.resume(),
+        "Player death wins the tie even after clearing the last zombie");
+    flow.update(1);
+    check(flow.playTime() == 0 && flow.returnToMainMenu(), "Defeat freezes play time and allows a return to the menu");
+}
+
+void testFiftyZombieRound() {
+    using namespace zombie;
+    constexpr auto dt = FixedStep::interval;
+    GameFlow flow;
+    check(flow.startGame(), "Start a 50-zombie round");
+    Player player;
+    ZombieGroup enemies(flow.zombieTarget(), 42, openArena);
+    ItemField field(42, openArena, player);
+    Inventory bag;
+    std::vector<SDL_FRect> collisionBounds;
+    int ammoPickups = 0;
+    auto offsetFromPlayer = [&](SDL_FPoint point) {
+        const auto center = player.position();
+        return SDL_FPoint{point.x - center.x, point.y - center.y};
+    };
+    auto distanceFromPlayer = [&](SDL_FPoint point) {
+        const auto offset = offsetFromPlayer(point);
+        return std::hypot(offset.x, offset.y);
+    };
+    for (int step = 0; step < 600 * 60 && flow.state() == GameState::Playing; ++step) {
+        const auto& zombies = enemies.members();
+        const auto nearest = std::min_element(zombies.begin(), zombies.end(), [&](const Zombie& a, const Zombie& b) {
+            return distanceFromPlayer(a.position()) < distanceFromPlayer(b.position());
+        });
+        SDL_FPoint move{};
+        if (nearest != zombies.end()) {
+            const auto aim = nearest->position();
+            const auto distance = distanceFromPlayer(aim);
+            move = offsetFromPlayer(aim);
+            if (distance < 100) { move = {-move.x, -move.y}; }
+            else if (distance < 240) { move = {}; }
+        }
+        if (player.ammo() < 30) {
+            float distance = std::numeric_limits<float>::infinity();
+            for (const auto& item : field.items()) {
+                const auto candidate = distanceFromPlayer(item.position);
+                if (item.type == ItemType::ammo && candidate < distance) {
+                    distance = candidate;
+                    move = offsetFromPlayer(item.position);
+                }
+            }
+        }
+        player.setMoveDirection(move);
+        enemies.collectCollisionBounds(collisionBounds);
+        player.update(dt, openArena, {collisionBounds.data(), collisionBounds.size()});
+        const bool fire = nearest != zombies.end() && distanceFromPlayer(nearest->position()) < 320;
+        if (fire) { player.aimAt(nearest->position()); }
+        if (player.gun().update(dt, fire, false)) { resolveShot(player, openArena, enemies); }
+        enemies.update(player, dt, openArena);
+        flow.update(dt);
+        if (flow.resolveRound(player.health(), enemies.spawnedCount(), !enemies.members().empty())) { break; }
+        field.step(openArena, player);
+        for (const auto& nearby : field.nearby(openArena, player)) {
+            if (field.items()[nearby.index].type == ItemType::ammo &&
+                field.pickUp(nearby.index, openArena, player, bag)) {
+                ++ammoPickups;
+                break;
+            }
+        }
+    }
+    check(flow.state() == GameState::Victory && player.health() > 0 && enemies.killedCount() == 50 &&
+        ammoPickups >= 6, "A 50-zombie round can be won through shooting, reloading and ammo pickup");
+
+    check(flow.returnToMainMenu() && flow.startGame(), "Start another round from the result");
+    player = Player{};
+    enemies = ZombieGroup(flow.zombieTarget(), 42, openArena);
+    field = ItemField(42, openArena, player);
+    check(flow.playTime() == 0 && player.health() == 100 && player.ammo() == 100 &&
+        enemies.killedCount() == 0 && enemies.members().size() == 6 &&
+        field.items().size() == itemRules::healthSpawnPositions.size(), "A fresh round has fresh actors, supplies and counters");
+    const auto firstEnemy = enemies.members().front().position();
+    player.setPosition({firstEnemy.x - 28, firstEnemy.y});
+    for (int step = 0; step < 20 * 60 && flow.state() == GameState::Playing; ++step) {
+        enemies.collectCollisionBounds(collisionBounds);
+        player.update(dt, openArena, {collisionBounds.data(), collisionBounds.size()});
+        enemies.update(player, dt, openArena);
+        flow.resolveRound(player.health(), enemies.spawnedCount(), !enemies.members().empty());
+    }
+    check(player.health() == 0 && flow.state() == GameState::Defeat, "Actual zombie contact can end a round");
 }
 
 void testMenus() {
@@ -1415,6 +1530,11 @@ void testMenus() {
         menu.rebuild(S::Paused, resources, renderer.get(), settings);
         check(click(480, 425) == A::Settings, "Pause menu settings entry");
         check(click(480, 485) == A::MainMenu && click(480, 545) == A::Quit, "Pause menu remaining buttons");
+        for (const auto result : {S::Victory, S::Defeat}) {
+            menu.rebuild(result, resources, renderer.get(), settings);
+            check(click(480, 380) == A::MainMenu && click(480, 450) == A::Quit &&
+                click(480, 520) == A::None, "Both result menus offer the same two actions");
+        }
         menu.rebuild(S::Paused, resources, renderer.get(), settings, Page::Settings);
         check(click(350, 330) == A::None && click(475, 330) == A::None &&
             click(600, 330) == A::None, "Paused settings does not have zombie choices");
@@ -1634,6 +1754,7 @@ int main() {
         std::cout << "Graphics passed" << std::endl;
         testSettings();
         testGameFlow();
+        testFiftyZombieRound();
         testMenus();
         std::cout << "Game flow and menus passed" << std::endl;
         testPauseSettingsFlow();

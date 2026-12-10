@@ -23,8 +23,6 @@ public:
     Windows& operator=(const Windows&) = delete;
     // 窗口与界面流程的入口，返回程序退出码。
     int run();
-    // 由主线程中的战斗逻辑调用；只允许 Playing -> Victory / Defeat。
-    bool finishGame(bool won);
     GameState state() const { return flow_.state(); }
 
 private:
@@ -44,6 +42,7 @@ private:
     void shutdown();
     // 菜单操作与状态切换后的输入／界面刷新。
     void applyAction(MenuAction action);
+    void clearRound();
     void refreshState();
     void resetGameInput();
     void changeDisplay(bool fullscreen);

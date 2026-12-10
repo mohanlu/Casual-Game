@@ -13,7 +13,7 @@ public:
     int zombieTarget() const { return zombieTarget_; }
     bool pause();
     bool resume();
-    bool finishGame(bool won);
+    bool resolveRound(int playerHealth, int spawnedCount, bool zombiesRemain);
     bool returnToMainMenu();
     void update(double deltaTime);
 
