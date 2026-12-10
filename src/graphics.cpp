@@ -3,6 +3,7 @@
 #include "zombie/camera.h"
 #include "zombie/player.h"
 #include "zombie/zombie.h"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -10,6 +11,11 @@ namespace zombie {
 namespace {
 void require(bool ok, const char* operation) {
     if (!ok) { throw std::runtime_error(std::string(operation) + ": " + SDL_GetError()); }
+}
+
+void fill(SDL_Renderer* renderer, const SDL_FRect& area, SDL_Color color) {
+    require(SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a) &&
+        SDL_RenderFillRect(renderer, &area), "Colored rectangle");
 }
 
 Sprite loadSprite(Resources& resources, const std::string& path, SDL_FRect source = {}) {
@@ -134,6 +140,12 @@ void GameGraphics::drawZombie(SDL_Renderer* renderer, const Camera& camera, cons
     if (state != VisualState::normal) {
         require(SDL_SetTextureColorMod(zombieTorso_.texture, 255, 255, 255), "Reset zombie tint");
     }
+    if (zombie.health() > 0) {
+        const auto bar = camera.worldToScreen({center.x - 14, center.y - 21, 28, 5});
+        const float fraction = static_cast<float>(zombie.health()) / zombie.maxHealth();
+        fill(renderer, bar, {31, 23, 25, 255});
+        fill(renderer, {bar.x + 1, bar.y + 1, (bar.w - 2) * fraction, bar.h - 2}, {206, 65, 67, 255});
+    }
 }
 
 void GameGraphics::drawPlayer(SDL_Renderer* renderer, Resources& resources,
@@ -165,20 +177,83 @@ void GameGraphics::drawPlayerHealth(SDL_Renderer* renderer, Resources& resources
     constexpr SDL_FRect bar{24, 24, 196, 28};
     constexpr float inset = 2;
     const SDL_FRect track{bar.x + inset, bar.y + inset, bar.w - inset * 2, bar.h - inset * 2};
-    auto fillBar = [&](const SDL_FRect& area, SDL_Color color) {
-        require(SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a) &&
-            SDL_RenderFillRect(renderer, &area), "Player health bar");
-    };
-    fillBar(bar, {133, 102, 101, 255});
-    fillBar(track, {47, 24, 27, 255});
+    fill(renderer, bar, {133, 102, 101, 255});
+    fill(renderer, track, {47, 24, 27, 255});
     if (player.health() > 0) {
         const float fraction = static_cast<float>(player.health()) / player.maxHealth();
-        fillBar({track.x, track.y, track.w * fraction, track.h}, {167, 47, 53, 255});
+        fill(renderer, {track.x, track.y, track.w * fraction, track.h}, {167, 47, 53, 255});
     }
     playerHealth_.set(renderer, resources.font("images/ui.ttf", 18),
         std::to_string(player.health()) + "/" + std::to_string(player.maxHealth()), {255, 246, 242, 255});
     playerHealth_.draw(renderer, bar.x + (bar.w - playerHealth_.width()) / 2,
         bar.y + (bar.h - playerHealth_.height()) / 2);
+}
+
+void GameGraphics::drawPlayerAmmo(SDL_Renderer* renderer, Resources& resources, const Player& player) {
+    const auto& gun = player.gun();
+    auto text = std::to_string(gun.magazineAmmo()) + " / " + std::to_string(gun.reserveAmmo());
+    if (player.ammo() == 0) { text += "  弹药耗尽"; }
+    const SDL_Color color = gun.reloading() ? SDL_Color{238, 183, 92, 255} : SDL_Color{245, 230, 200, 255};
+    playerAmmo_.set(renderer, resources.font("images/ui.ttf", 18), text, color);
+    const SDL_FRect icon{26, 64, 20, 20};
+    sprite(SpriteId::ammo).draw(renderer, icon);
+    playerAmmo_.draw(renderer, 52, icon.y + (icon.h - playerAmmo_.height()) / 2);
+}
+
+void GameGraphics::drawShot(SDL_Renderer* renderer, const Camera& camera, const ShotEffect& shot) const {
+    if (shot.remaining <= 0) { return; }
+    const float age = static_cast<float>(std::max(0.0, ShotEffect::duration - shot.remaining));
+    const auto eye = camera.position();
+    const SDL_FPoint from{shot.muzzle.x - eye.x, shot.muzzle.y - eye.y};
+    const SDL_FPoint to{shot.end.x - eye.x, shot.end.y - eye.y};
+    const SDL_FPoint delta{to.x - from.x, to.y - from.y};
+    const float distance = std::hypot(delta.x, delta.y);
+    const SDL_FPoint direction = distance > 0 ? SDL_FPoint{delta.x / distance, delta.y / distance} : SDL_FPoint{1, 0};
+    const float flightTime = std::min(distance / 4200.0f, 0.075f);
+    auto line = [&](SDL_FPoint start, SDL_FPoint end, SDL_Color color) {
+        require(SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a) &&
+            SDL_RenderLine(renderer, start.x, start.y, end.x, end.y), "Shot effect line");
+    };
+
+    // 命中已经结算。只在渲染层沿原射线移动短弹痕，长度与射程无关。
+    if (age < flightTime) {
+        auto along = [&](float offset) {
+            return SDL_FPoint{from.x + direction.x * offset, from.y + direction.y * offset};
+        };
+        const float progress = age / flightTime;
+        const float head = distance * progress;
+        const float core = std::max(0.0f, head - 3);
+        const float tail = std::max(0.0f, head - 13);
+        const float fade = 1 - 0.5f * progress;
+        line(along(tail), along(core), {213, 155, 94, static_cast<Uint8>(112 * fade)});
+        line(along(core), along(head), {255, 232, 178, static_cast<Uint8>(230 * fade)});
+    }
+
+    constexpr float muzzleFlashTime = 0.028f;
+    if (age < muzzleFlashTime) {
+        const float fade = 1 - age / muzzleFlashTime;
+        const auto alpha = static_cast<Uint8>(fade * 255);
+        const float forward = std::min(5.0f * fade, distance);
+        const SDL_FPoint tip{from.x + direction.x * forward, from.y + direction.y * forward};
+        const SDL_FPoint side{-direction.y * fade * 3, direction.x * fade * 3};
+        line(from, {tip.x + side.x, tip.y + side.y}, {249, 164, 77, alpha});
+        line(from, {tip.x - side.x, tip.y - side.y}, {249, 164, 77, alpha});
+        fill(renderer, {from.x - 1, from.y - 1, 2, 2}, {255, 238, 191, alpha});
+    }
+
+    constexpr float impactFlashTime = 0.045f;
+    const float impactAge = age - flightTime;
+    if (shot.impact != ShotImpact::none && impactAge >= 0 && impactAge < impactFlashTime) {
+        const float progress = impactAge / impactFlashTime;
+        const auto alpha = static_cast<Uint8>((1 - progress) * 230);
+        const auto color = shot.impact == ShotImpact::zombie ? SDL_Color{223, 94, 65, alpha}
+            : SDL_Color{242, 191, 123, alpha};
+        fill(renderer, {to.x - 1, to.y - 1, 2, 2}, color);
+        const float spread = 2 + 4 * progress;
+        const SDL_FPoint recoil{to.x - direction.x * spread, to.y - direction.y * spread};
+        fill(renderer, {recoil.x - direction.y * spread, recoil.y + direction.x * spread, 1.5f, 1.5f}, color);
+        fill(renderer, {recoil.x + direction.y * spread, recoil.y - direction.x * spread, 1.5f, 1.5f}, color);
+    }
 }
 
 } // namespace zombie

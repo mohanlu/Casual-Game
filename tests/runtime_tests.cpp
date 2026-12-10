@@ -679,6 +679,95 @@ void testWeaponModel() {
         "Rotating the weapon at a wall does not change collision");
 }
 
+void testGunTiming() {
+    using namespace zombie;
+    constexpr double step = FixedStep::interval;
+    Gun gun;
+    check(gun.magazineAmmo() == 25 && gun.reserveAmmo() == 75, "Starting ammo is split into a magazine and reserve");
+    check(gun.update(step, true, false) && gun.magazineAmmo() == 24, "The first shot consumes one round");
+    for (int i = 0; i < 11; ++i) { check(!gun.update(step, true, false), "Holding the trigger observes the fire interval"); }
+    check(gun.update(step, true, false) && gun.magazineAmmo() == 23, "Holding fires again after 0.2 seconds");
+    check(!gun.update(step, true, true) && gun.reloading(), "R starts reloading before a shot can be fired");
+    for (int i = 0; i < 59; ++i) { check(!gun.update(step, true, false), "Reload blocks fire during the full delay"); }
+    check(gun.reloading() && gun.magazineAmmo() == 23 && gun.reserveAmmo() == 75, "Ammo transfer waits until reload completes");
+    check(!gun.update(step, false, false) && !gun.reloading() && gun.magazineAmmo() == 25 && gun.reserveAmmo() == 73,
+        "A partial reload preserves the existing rounds and fills only the deficit");
+
+    Gun small({2, 3});
+    check(small.update(step, true, false) && small.update(0.2, true, false) && small.reloading(),
+        "Emptying the magazine auto-starts a reload when reserve is available");
+    check(!small.update(0.99, true, true) && small.magazineAmmo() == 0, "R cannot shorten an automatic reload");
+    check(small.update(0.01, true, false) && small.magazineAmmo() == 0 && small.reserveAmmo() == 0,
+        "A held trigger resumes after reloading the last available round");
+    check(!small.update(2, true, true) && !small.reloading(), "An empty gun cannot fire or reload without reserve");
+
+    Gun afterMenu;
+    Input input;
+    auto sendMouse = [&](Uint32 type) {
+        SDL_Event event{};
+        event.type = type;
+        event.button.button = SDL_BUTTON_LEFT;
+        input.handleEvent(event);
+    };
+    auto tick = [&](double deltaTime) {
+        const auto& trigger = input.mouseButton(SDL_BUTTON_LEFT);
+        const bool fired = afterMenu.update(deltaTime, trigger.held || trigger.pressed, input.key(SDL_SCANCODE_R).pressed);
+        input.finishStep();
+        return fired;
+    };
+    sendMouse(SDL_EVENT_MOUSE_BUTTON_DOWN);
+    sendMouse(SDL_EVENT_MOUSE_BUTTON_UP);
+    check(tick(step) && !tick(0.2) && afterMenu.magazineAmmo() == 24, "A tap between ticks fires once and releasing ends firing");
+    sendMouse(SDL_EVENT_MOUSE_BUTTON_DOWN);
+    input.reset(); // 暂停和恢复通过 resetGameInput() 清空开火边沿和按住状态。
+    check(!tick(step) && afterMenu.magazineAmmo() == 24, "Cleared input cannot resume a held trigger");
+}
+
+void testHitscan() {
+    using namespace zombie;
+    Player player({300, 240});
+    ZombieGroup enemies(2, 0, openArena);
+    enemies.member(0).setPosition({470, 240});
+    enemies.member(1).setPosition({420, 240});
+    player.aimAt({301, 240});
+    for (int i = 0; i < 5; ++i) {
+        check(player.gun().update(0.2, true, false), "Held fire commits a round before resolving damage");
+        const auto shot = resolveShot(player, openArena, enemies);
+        check(shot.impact == ShotImpact::zombie && shot.end.x == 408 &&
+            enemies.members()[0].health() == 100 && enemies.members()[1].health() == 80 - i * 20,
+            "The nearest enemy takes 20 damage and the tracer stops at its front edge");
+    }
+    enemies.update(player, FixedStep::interval, openArena);
+    check(enemies.members().size() == 1 && enemies.spawnedCount() == 2, "A killed enemy leaves the map without changing the spawn total");
+
+    ZombieGroup empty;
+    const auto aimNear = resolveShot(player, openArena, empty);
+    player.aimAt({1000, 240});
+    const auto aimFar = resolveShot(player, openArena, empty);
+    check(aimNear.impact == ShotImpact::none && aimNear.end.x == aimFar.end.x &&
+        aimNear.end.x - aimNear.muzzle.x == player.gun().attributes().range, "Cursor distance does not change range");
+    auto shortRange = player.gun().attributes();
+    shortRange.range = 60;
+    Player shortGun({300, 240}, {}, shortRange);
+    check(resolveShot(shortGun, openArena, enemies).end.x == 385 && enemies.members().front().health() == 100,
+        "Changing the weapon's range changes the endpoint and leaves out-of-range enemies unharmed");
+
+    const arena::Layout level(0);
+    const auto& wall = level.walls().front();
+    const float y = wall.y + wall.h / 2;
+    Player atWall({wall.x - 16, y});
+    ZombieGroup behindWall(1, 0, level);
+    behindWall.member(0).setPosition({wall.x + wall.w + 16, y});
+    const auto blocked = resolveShot(atWall, level, behindWall);
+    check(blocked.impact == ShotImpact::wall && blocked.end.x == wall.x && blocked.muzzle.x == wall.x &&
+        behindWall.members().front().health() == 100, "A wall blocks both damage and tracer even when the gun overlaps it");
+    Player awayFromWall({wall.x - 100, y});
+    behindWall.member(0).setPosition({wall.x - 24, y});
+    const auto enemyFirst = resolveShot(awayFromWall, level, behindWall);
+    check(enemyFirst.impact == ShotImpact::zombie && behindWall.members().front().health() == 80,
+        "An enemy in front of a wall is hit first");
+}
+
 void testActorDrawing() {
     check(SDL_Init(SDL_INIT_VIDEO) && TTF_Init(), SDL_GetError());
     {
@@ -812,6 +901,33 @@ void testActorDrawing() {
         healthDisplay.takeDamage(100);
         drawHealth();
         check(pixels(27, 27, 1, 1).front() == darkTrack, "At zero health there is no red fill");
+
+        zombie::Player ammoDisplay;
+        check(ammoDisplay.gun().update(0.01, true, false), "Ammo display fixture fires once");
+        ammoDisplay.gun().update(0.01, false, true);
+        clear();
+        graphics.drawPlayerAmmo(renderer.get(), resources, ammoDisplay);
+        present();
+        check(ammoDisplay.gun().reloading() && hasDrawing(52, 64, 65, 20) && !hasDrawing(120, 64, 100, 20),
+            "Reloading displays ammo counts without a text status");
+
+        check(SDL_SetRenderDrawBlendMode(renderer.get(), SDL_BLENDMODE_BLEND), SDL_GetError());
+        zombie::ShotEffect shot{{20, 105}, {230, 105}, zombie::ShotImpact::wall};
+        auto drawShotAt = [&](double age) {
+            shot.remaining = zombie::ShotEffect::duration - age;
+            clear();
+            graphics.drawShot(renderer.get(), camera, shot);
+            present();
+        };
+        drawShotAt(0);
+        check(hasDrawing(18, 100, 10, 10) && !hasDrawing(50, 102, 180, 7),
+            "A fired shot begins with a muzzle flash instead of lighting up the whole ray");
+        drawShotAt(0.03);
+        check(hasDrawing(132, 103, 16, 5) && !hasDrawing(25, 102, 100, 7) && !hasDrawing(160, 102, 72, 7),
+            "The short streak moves along the ray while the rest of the path stays clear");
+        drawShotAt(0.06);
+        check(hasDrawing(226, 102, 7, 7) && !hasDrawing(30, 102, 180, 7),
+            "The impact flash appears at the same endpoint used by hitscan");
     }
     TTF_Quit();
     SDL_Quit();
@@ -1382,6 +1498,8 @@ int main() {
         }
         testMovementIndependentOfAim();
         testWeaponModel();
+        testGunTiming();
+        testHitscan();
         testActorDrawing();
         testInput();
         std::cout << "Input passed" << std::endl;

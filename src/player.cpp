@@ -9,8 +9,8 @@ constexpr double pi = 3.14159265358979323846;
 constexpr double knockbackDuration = 0.1;
 }
 
-Player::Player(SDL_FPoint position, const PlayerAttributes& attributes)
-    : Entity(position, attributes.moveSpeed, 32), contactDamageInterval_(attributes.contactDamageInterval),
+Player::Player(SDL_FPoint position, const PlayerAttributes& attributes, const GunAttributes& gunAttributes)
+    : Entity(position, attributes.moveSpeed, 32), gun_(gunAttributes), contactDamageInterval_(attributes.contactDamageInterval),
       contactKnockbackDistance_(attributes.contactKnockbackDistance) {
     if (attributes.maxHealth <= 0 || !std::isfinite(attributes.moveSpeed) || attributes.moveSpeed < 0 ||
         !std::isfinite(contactDamageInterval_) || contactDamageInterval_ <= 0 ||
@@ -51,19 +51,6 @@ void Player::takeContactDamage(int damage, SDL_FPoint direction) {
     knockbackRemaining_ = knockbackDuration;
 }
 
-void Player::setWeaponModel(const WeaponModel& model) {
-    const auto finitePoint = [](SDL_FPoint p) { return std::isfinite(p.x) && std::isfinite(p.y); };
-    if (model.texturePath.empty() || !finitePoint(model.size) || model.size.x <= 0 || model.size.y <= 0 ||
-        !finitePoint(model.grip) || !finitePoint(model.attachment) || !finitePoint(model.muzzle) ||
-        !std::isfinite(model.source.x) || !std::isfinite(model.source.y) ||
-        !std::isfinite(model.source.w) || !std::isfinite(model.source.h) ||
-        model.source.x < 0 || model.source.y < 0 || model.source.w < 0 || model.source.h < 0 ||
-        ((model.source.w == 0) != (model.source.h == 0))) {
-        throw std::invalid_argument("Invalid weapon model");
-    }
-    weaponModel_ = model;
-}
-
 SDL_FPoint Player::localToWorld(SDL_FPoint local) const {
     const double radians = facingAngle_ * pi / 180;
     const double cosAngle = std::cos(radians);
@@ -73,8 +60,9 @@ SDL_FPoint Player::localToWorld(SDL_FPoint local) const {
 }
 
 SDL_FPoint Player::weaponMuzzlePosition() const {
-    return localToWorld({weaponModel_.attachment.x + weaponModel_.muzzle.x - weaponModel_.grip.x,
-        weaponModel_.attachment.y + weaponModel_.muzzle.y - weaponModel_.grip.y});
+    const auto& model = weaponModel();
+    return localToWorld({model.attachment.x + model.muzzle.x - model.grip.x,
+        model.attachment.y + model.muzzle.y - model.grip.y});
 }
 
 void Player::aimAt(SDL_FPoint target) {
