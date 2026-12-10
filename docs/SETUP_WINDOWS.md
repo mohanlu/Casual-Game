@@ -47,11 +47,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Configuration Release
 ```
 
-`src/main.cpp` 仅调用 `Windows::run()`。程序创建 960×720 可调整大小的窗口并显示开始菜单。开始后进入场景占位页，Esc／空格暂停和继续；结算画面仅允许返回菜单或退出。界面等比例缩放，鼠标坐标转换到逻辑视口。
+`src/main.cpp` 解析可选的 `--seed` 参数并调用 `Windows::run()`。程序默认创建 960×720 可调整大小的窗口。开始菜单进入开局配置，游戏中可用 Esc、空格或 P 暂停和继续。界面等比例缩放，鼠标坐标转换到逻辑视口。玩法和键位见 [README](../README.md)。
 
 逻辑按 60 Hz 固定步长更新，渲染优先使用垂直同步，无垂直同步时限速至约 60 FPS。失焦或最小化时停止逻辑更新并清空按键状态，恢复时丢弃后台经过的时间；单帧最多追赶 0.25 秒。
 
-`Resources` 从可执行文件旁的 `assets/` 加载并缓存纹理与字体，加载失败报告文件路径及 SDL 错误。返回的指针由缓存持有，调用 `clear()` 或销毁缓存后失效。释放顺序为资源缓存、渲染器、窗口、TTF、SDL。具体图集及字体素材随后接入。
+`Resources` 从可执行文件旁的 `assets/` 加载并缓存纹理与字体，加载失败报告文件路径及 SDL 错误。返回的指针由缓存持有，调用 `clear()` 或销毁缓存后失效。释放顺序为资源缓存、渲染器、窗口、TTF、SDL。图集与字体见 [素材说明](ASSETS.md)。
 
 运行构建脚本生成 `build/Debug/bin/ZombieGame.exe` 或 `build/Release/bin/ZombieGame.exe`；新增其他源文件时在 `CMakeLists.txt` 的目标中显式添加。
 
@@ -70,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Test
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Configuration Release -Test
 ```
 
-测试由 CTest 使用 SDL 的无显示视频驱动运行，覆盖不同渲染频率下的固定更新时间、短按和重复按键、失焦清理、纹理缓存、资源加载失败、重复启动关闭和初始化失败清理。
+测试由 CTest 使用 SDL 的无显示视频驱动运行，覆盖固定更新时间、窗口和菜单、墙体与命中、刷怪总量、弹药刷新、背包及胜败判定。
 
 ## VS Code
 
@@ -102,7 +102,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Configu
 
 换机器时，脚本支持 `-VcpkgRoot` 和 `-CompilerRoot` 参数；CMake／Ninja 的版本路径在 `scripts/toolchain.ps1` 中调整。直接使用 CMake Tools 时，同步调整 `config/cmake/windows-presets.json` 和 `.vscode` 中的工具路径，或通过根目录下未纳入 Git 的 `CMakeUserPresets.json` 添加本机预设。
 
-Release 发布包的 DLL／资源收集与打包在 D08 完成。
+## 发布 Windows x64 包
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
+```
+
+脚本构建并测试 Release，将可执行文件、运行库、素材及许可证写入 `release/ZombieGame-demo-win64/`，并生成同名 ZIP。将 ZIP 解压到任意目录后可直接双击 `ZombieGame.exe`。
 
 ## 已验证（2026-11-19）
 
@@ -122,7 +128,7 @@ Release 发布包的 DLL／资源收集与打包在 D08 完成。
 
 - 接入用户字体，检查 MainMenu、Playing、Paused、Victory、Defeat 五种状态的实际渲染截图，中文及按钮布局正常。
 - Debug／Release 测试通过：状态转换限制、暂停／结算时间冻结、新局计时重置、键盘确认、鼠标点击与失焦取消、缩放后坐标转换。
-- `GameFlow` 定义状态规则；`Menu` 定义界面；`Windows::finishGame(bool won)` 是后续战斗逻辑的胜败入口。
+- `GameFlow` 定义状态与胜败规则，`Menu` 定义界面，`Windows` 在每步战斗结束后请求结算。
 - 截图可通过环境变量 `ZOMBIE_UI_SNAPSHOTS` 指定输出目录后执行 `scripts/build.ps1 -Test` 导出。
 
 ## 资源分发验证（2026-11-26）

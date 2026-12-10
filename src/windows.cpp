@@ -192,10 +192,6 @@ void Windows::handleGameEvent(const SDL_Event& event) {
             refreshState();
             return;
         }
-        if (key == SDL_SCANCODE_V) {
-            finishGame(true);
-            return;
-        }
     }
     input_.handleEvent(event);
 }
@@ -230,8 +226,8 @@ void Windows::update(double deltaTime) {
         shots_.push_back(resolveShot(*player_, arena_, zombies_));
     }
     zombies_.update(*player_, deltaTime, arena_);
-    if (player_->health() == 0) {
-        finishGame(false);
+    if (flow_.resolveRound(player_->health(), zombies_.spawnedCount(), !zombies_.members().empty())) {
+        refreshState();
         return;
     }
     itemField_.step(arena_, *player_);
@@ -307,12 +303,7 @@ void Windows::render() {
 
 void Windows::shutdown() {
     running_ = false;
-    shots_.clear();
-    zombies_ = {};
-    itemField_ = {};
-    inventory_ = {};
-    inventoryOpen_ = false;
-    player_.reset();
+    clearRound();
     menu_.reset();
     graphics_.reset();
     resources_.reset();
@@ -322,6 +313,16 @@ void Windows::shutdown() {
     if (sdlInitialized_) { SDL_Quit(); sdlInitialized_ = false; }
     input_.reset();
     clock_.reset(0);
+}
+
+void Windows::clearRound() {
+    shots_.clear();
+    zombieBounds_.clear();
+    zombies_ = {};
+    itemField_ = {};
+    inventory_ = {};
+    inventoryOpen_ = false;
+    player_.reset();
 }
 
 void Windows::resetGameInput() {
@@ -365,9 +366,6 @@ void Windows::applyAction(MenuAction action) {
             player_ = std::make_unique<Player>();
             zombies_ = ZombieGroup(flow_.zombieTarget(), *seed, arena_);
             itemField_ = ItemField(*seed, arena_, *player_);
-            inventory_ = {};
-            inventoryOpen_ = false;
-            shots_.clear();
             clock_.startNewGame();
         }
         break;
@@ -376,12 +374,8 @@ void Windows::applyAction(MenuAction action) {
     case MenuAction::MainMenu:
         changed = flow_.returnToMainMenu();
         if (changed) {
-            shots_.clear();
-            zombies_ = {};
-            itemField_ = {};
-            inventory_ = {};
-            inventoryOpen_ = false;
-            player_.reset();
+            clearRound();
+            require(SDL_SetWindowTitle(window_.get(), "Zombie Game"), "Main menu title");
         }
         break;
     case MenuAction::Settings:
@@ -427,12 +421,6 @@ void Windows::changeDisplay(bool fullscreen) {
     }
     settings_.fullscreen = fullscreen;
     menuStatus_ = settings_.saveDisplay(settingsPath_) ? "显示设置已保存" : "保存失败，下次启动可能无法恢复";
-}
-
-bool Windows::finishGame(bool won) {
-    if (!running_ || !flow_.finishGame(won)) { return false; }
-    refreshState();
-    return true;
 }
 
 } // namespace zombie
